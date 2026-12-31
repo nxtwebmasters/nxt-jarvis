@@ -6,6 +6,9 @@ import { modelRouterService } from '../models/model-router.service';
 import { AIMessage } from '../models/ai-provider.interface';
 import { AppError } from '../../common/errors/app-error';
 
+// Most recent messages sent to the model with each request.
+const HISTORY_LIMIT = 24;
+
 const activeStreams = new Map<string, AbortController>();
 
 function writeSse(res: Response, event: string, data: unknown): void {
@@ -19,6 +22,15 @@ export class AssistantService {
     controller.abort();
     activeStreams.delete(streamId);
     return true;
+  }
+
+  static async loadRecentHistory(conversationId: string) {
+    const newestFirst = await prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+      take: HISTORY_LIMIT,
+    });
+    return newestFirst.reverse();
   }
 
   static async streamChat(params: {
@@ -69,11 +81,7 @@ export class AssistantService {
       });
     }
 
-    const history = await prisma.message.findMany({
-      where: { conversationId: conversation.id },
-      orderBy: { createdAt: 'asc' },
-      take: 24,
-    });
+    const history = await this.loadRecentHistory(conversation.id);
 
     const health = await openJarvisProvider.healthCheck();
     const resolved = modelRouterService.resolveModel(

@@ -24,8 +24,8 @@ logs/
 .DS_Store
 Thumbs.db
 
-# Model weights & local data
-models/
+# Model weights & local data (root only: src/**/models/ is source code)
+/models/
 *.gguf
 *.bin
 *.onnx

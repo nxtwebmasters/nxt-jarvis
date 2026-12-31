@@ -38,7 +38,12 @@ export class AuthService {
 
   register(email: string, password: string, displayName: string) {
     return this.http
-      .post<AuthResponse>(`${environment.apiBaseUrl}/auth/register`, { email, password, displayName })
+      .post<AuthResponse>(`${environment.apiBaseUrl}/auth/register`, {
+        email,
+        password,
+        displayName,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
       .pipe(
         tap((res) => {
           if (res.success) {

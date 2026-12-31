@@ -1,7 +1,8 @@
 import { prisma } from '../../infrastructure/database/prisma';
 import { LeadDeskService } from '../../integrations/leaddesk/leaddesk.service';
-import { LeadDeskPriority, LeadDeskTask } from '../../integrations/leaddesk/leaddesk.types';
+import { LeadDeskPriority, LeadDeskCalendarEvent, LeadDeskTask } from '../../integrations/leaddesk/leaddesk.types';
 import { AppError } from '../../common/errors/app-error';
+import { localDateString, localHourToDate, safeTimezone } from '../../common/timezone';
 
 const PRIORITY_WEIGHT: Record<LeadDeskPriority, number> = {
   URGENT: 4,
@@ -19,6 +20,18 @@ export interface ScheduleBlock {
 }
 
 export class PlannerService {
+  private static async getTimezone(userId: string): Promise<string> {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+    return safeTimezone(user?.timezone);
+  }
+
+  private static eventDate(event: LeadDeskCalendarEvent, timezone: string): string {
+    const start = new Date(event.startAt);
+    // Imported all-day events are stored as midnight UTC and mean that calendar date everywhere.
+    const isDateOnly = event.allDay && start.getTime() % (24 * 60 * 60 * 1000) === 0;
+    return localDateString(start, isDateOnly ? 'UTC' : timezone);
+  }
+
   static scoreTask(task: LeadDeskTask, now = new Date()): number {
     let score = (PRIORITY_WEIGHT[task.priority] ?? 2) * 25;
     if (task.dueAt) {
@@ -33,11 +46,12 @@ export class PlannerService {
   }
 
   static async getMorningBriefing(userId: string) {
-    const [tasks, followUps, events, prefs] = await Promise.all([
+    const [tasks, followUps, events, prefs, timezone] = await Promise.all([
       LeadDeskService.listTasks(userId),
       LeadDeskService.listFollowUps(userId),
       LeadDeskService.listCalendarEvents(userId),
       prisma.userPreference.findUnique({ where: { userId } }),
+      this.getTimezone(userId),
     ]);
 
     const now = new Date();
@@ -45,8 +59,8 @@ export class PlannerService {
     const overdue = openTasks.filter((t) => t.dueAt && new Date(t.dueAt) < now);
     const prioritized = [...openTasks].sort((a, b) => this.scoreTask(b, now) - this.scoreTask(a, now));
 
-    const todayStr = now.toISOString().slice(0, 10);
-    const todaysEvents = events.filter((e) => e.startAt.startsWith(todayStr));
+    const todayStr = localDateString(now, timezone);
+    const todaysEvents = events.filter((e) => this.eventDate(e, timezone) === todayStr);
     const openFollowUps = followUps.filter((f) => f.status === 'OPEN' || f.status === 'WAITING');
 
     return {
@@ -64,12 +78,13 @@ export class PlannerService {
   }
 
   static async proposeDailySchedule(userId: string, dateStr?: string) {
-    const targetDate = dateStr || new Date().toISOString().slice(0, 10);
-    const [tasks, events, prefs] = await Promise.all([
+    const [tasks, events, prefs, timezone] = await Promise.all([
       LeadDeskService.listTasks(userId),
       LeadDeskService.listCalendarEvents(userId),
       prisma.userPreference.findUnique({ where: { userId } }),
+      this.getTimezone(userId),
     ]);
+    const targetDate = dateStr || localDateString(new Date(), timezone);
 
     const startHour = Number((prefs?.workdayStart ?? '09:00').split(':')[0]) || 9;
     const endHour = Number((prefs?.workdayEnd ?? '18:00').split(':')[0]) || 18;
@@ -79,7 +94,7 @@ export class PlannerService {
       .sort((a, b) => this.scoreTask(b) - this.scoreTask(a));
 
     const busyIntervals = events
-      .filter((e) => e.startAt.startsWith(targetDate))
+      .filter((e) => this.eventDate(e, timezone) === targetDate)
       .map((e) => ({
         start: new Date(e.startAt).getTime(),
         end: e.endAt ? new Date(e.endAt).getTime() : new Date(e.startAt).getTime() + 60 * 60 * 1000,
@@ -91,7 +106,7 @@ export class PlannerService {
     for (const task of openTasks) {
       if (cursorHour >= endHour) break;
       while (cursorHour < endHour) {
-        const slotStart = new Date(`${targetDate}T${String(cursorHour).padStart(2, '0')}:00:00`);
+        const slotStart = localHourToDate(targetDate, cursorHour, timezone);
         const slotEnd = new Date(slotStart.getTime() + 60 * 60 * 1000);
         const conflicts = busyIntervals.some(
           (b) => slotStart.getTime() < b.end && slotEnd.getTime() > b.start
@@ -162,12 +177,18 @@ export class PlannerService {
   }
 
   static async getEveningReview(userId: string) {
-    const tasks = await LeadDeskService.listTasks(userId);
+    const [tasks, timezone] = await Promise.all([
+      LeadDeskService.listTasks(userId),
+      this.getTimezone(userId),
+    ]);
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = localDateString(now, timezone);
 
     const completedToday = tasks.filter(
-      (t) => t.status === 'COMPLETED' && t.completedAt?.startsWith(todayStr)
+      (t) =>
+        t.status === 'COMPLETED' &&
+        t.completedAt &&
+        localDateString(new Date(t.completedAt), timezone) === todayStr
     );
     const unfinished = tasks.filter((t) => !['COMPLETED', 'CANCELLED', 'ARCHIVED'].includes(t.status));
     const overdue = unfinished.filter((t) => t.dueAt && new Date(t.dueAt) < now);

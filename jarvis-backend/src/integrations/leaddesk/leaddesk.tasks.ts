@@ -1,4 +1,5 @@
 import { AppError } from '../../common/errors/app-error';
+import { matchTitles, words } from '../../common/text-match';
 import { localDateString } from '../../common/timezone';
 import { LeadDeskService } from './leaddesk.service';
 import { LeadDeskTask } from './leaddesk.types';
@@ -7,7 +8,6 @@ export type TaskFilter = 'open' | 'overdue' | 'today' | 'completed';
 
 const CLOSED = ['COMPLETED', 'CANCELLED', 'ARCHIVED'];
 const PRIORITY_WEIGHT = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1 } as const;
-const STOP_WORDS = new Set(['the', 'a', 'an', 'my', 'to', 'of', 'for', 'and', 'on', 'in', 'with', 'task']);
 
 export const isOpen = (t: LeadDeskTask) => !CLOSED.includes(t.status);
 
@@ -22,9 +22,6 @@ export function scoreTask(task: LeadDeskTask, now = new Date()): number {
   if (task.status === 'IN_PROGRESS') score += 10;
   return score;
 }
-
-const words = (s: string) =>
-  s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w && !STOP_WORDS.has(w));
 
 export function selectTasks(
   tasks: LeadDeskTask[],
@@ -52,10 +49,7 @@ export function selectTasks(
 
 /** Finds the one open task the user means, or explains why it cannot. */
 export function matchTask(tasks: LeadDeskTask[], description: string): LeadDeskTask {
-  const wanted = words(description);
-  const open = tasks.filter(isOpen);
-  const exact = open.filter((t) => words(t.title).join(' ') === wanted.join(' '));
-  const matches = exact.length ? exact : open.filter((t) => wanted.length && wanted.every((w) => words(t.title).includes(w)));
+  const matches = matchTitles(tasks.filter(isOpen), description);
   if (matches.length === 1) return matches[0];
   if (!matches.length) {
     throw new AppError('TASK_NOT_FOUND', `I could not find an open LeadDesk task matching "${description}". Nothing was changed.`, 404);

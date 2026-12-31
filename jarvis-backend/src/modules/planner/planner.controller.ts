@@ -6,6 +6,7 @@ import { sendError, sendSuccess } from '../../common/response';
 
 const proposeSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  scope: z.enum(['all', 'personal', 'work']).optional(),
 });
 
 export class PlannerController {
@@ -24,7 +25,7 @@ export class PlannerController {
       if (!parsed.success) {
         return sendError(res, 'VALIDATION_ERROR', 'Date must be YYYY-MM-DD.', 400);
       }
-      const proposal = await PlannerService.proposeDailySchedule(req.user!.userId, parsed.data.date);
+      const proposal = await PlannerService.proposeDailySchedule(req.user!.userId, parsed.data.date, parsed.data.scope);
       return sendSuccess(res, proposal, 201);
     } catch (err) {
       return next(err);

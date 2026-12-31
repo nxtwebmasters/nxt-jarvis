@@ -11,6 +11,7 @@ export const routes: Routes = [
       { path: 'dashboard', loadComponent: () => import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent) },
       { path: 'chat', loadComponent: () => import('./features/chat/chat.component').then((m) => m.ChatComponent) },
       { path: 'voice', loadComponent: () => import('./features/voice/voice.component').then((m) => m.VoiceComponent) },
+      { path: 'home', loadComponent: () => import('./features/home/home.component').then((m) => m.HomeComponent) },
       { path: 'planner', loadComponent: () => import('./features/planner/planner.component').then((m) => m.PlannerComponent) },
       { path: 'automations', loadComponent: () => import('./features/automations/automations.component').then((m) => m.AutomationsComponent) },
       { path: 'agents', loadComponent: () => import('./features/agents/agents.component').then((m) => m.AgentsComponent) },

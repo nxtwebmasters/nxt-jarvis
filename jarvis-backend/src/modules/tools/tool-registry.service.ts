@@ -3,6 +3,7 @@ import { AppError } from '../../common/errors/app-error';
 import { leadDeskTools } from '../../integrations/leaddesk/leaddesk.tools';
 import { UsersService } from '../users/users.service';
 import { assistantTools } from './assistant.tools';
+import { personalTools } from './personal.tools';
 import { JarvisTool } from './tool.types';
 
 export interface ToolOutcome {
@@ -20,8 +21,20 @@ interface RunOptions {
 
 const modelName = (name: string) => name.replace(/\./g, '_');
 
+/** What a message must mention for a tool to be offered to the model. Deleting is only done on a direct command. */
+const TOPICS: Array<[RegExp, RegExp]> = [
+  [/\b(?:tasks?|to-?dos?|chores?|deadlines?|overdue|priorit\w+|work)\b/i, /^(?:leaddesk\.tasks\.|personal\.todo\.add)/],
+  [/\bfollow[- ]?ups?\b/i, /^leaddesk\.followups\./],
+  [/\b(?:meetings?|calendar|appointments?|events?|book|schedule|agenda)\b/i, /^(?:calendar\.|personal\.event\.)/],
+  [/\b(?:remind\w*|timers?)\b/i, /^reminders\./],
+  [/\b(?:lists?|shopping)\b/i, /^lists\.(?:add|show|check)/],
+  [/\broutines?\b/i, /^routines\.(?:create|list|show|add_steps)/],
+  [/\b(?:remember|memory)\b/i, /^(?:memory\.|conversations\.)/],
+  [/\bmy (?:day|week|schedule|agenda|priorities)\b/i, /^planner\.(?:propose|briefing)/],
+];
+
 export class ToolRegistryService {
-  private readonly tools = new Map<string, JarvisTool>([...leadDeskTools, ...assistantTools].map((t) => [t.name, t]));
+  private readonly tools = new Map<string, JarvisTool>([...leadDeskTools, ...assistantTools, ...personalTools].map((t) => [t.name, t]));
 
   listTools() {
     return Array.from(this.tools.values()).map(({ name, category, description, access, requiresApproval }) => ({
@@ -39,10 +52,13 @@ export class ToolRegistryService {
     return tool;
   }
 
-  /** Tool definitions in the format Ollama expects. */
-  forModel(allowed?: string[]): Array<Record<string, unknown>> {
+  /**
+   * The tools worth offering for a message, or all that a model may use when it is null.
+   * Reading all of them takes a small model on a CPU over ten seconds.
+   */
+  forModel(message: string | null, allowed?: string[]): Array<Record<string, unknown>> {
     return Array.from(this.tools.values())
-      .filter((t) => !allowed || allowed.includes(t.name))
+      .filter((t) => (!allowed || allowed.includes(t.name)) && TOPICS.some(([topic, names]) => names.test(t.name) && (message === null || topic.test(message))))
       .map((t) => ({
         type: 'function',
         function: { name: modelName(t.name), description: t.description, parameters: t.parameters },
@@ -82,7 +98,7 @@ export class ToolRegistryService {
     const outcome: ToolOutcome = { text: tool.render(result, args, timezone) };
     const proposal = result as { approvalId?: string | null; date?: string };
     if (tool.name === 'planner.propose' && proposal.approvalId) {
-      outcome.approval = { id: proposal.approvalId, description: `Add this plan to your calendar for ${proposal.date}` };
+      outcome.approval = { id: proposal.approvalId, description: `Add this plan to your day, ${proposal.date}` };
     }
     return outcome;
   }

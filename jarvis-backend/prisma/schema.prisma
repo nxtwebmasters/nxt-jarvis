@@ -25,6 +25,12 @@ enum ExecutionStatus {
   AWAITING_APPROVAL
 }
 
+enum PersonalItemKind {
+  TODO
+  LIST_ITEM
+  EVENT
+}
+
 enum ApprovalStatus {
   PENDING
   APPROVED
@@ -51,6 +57,8 @@ model User {
   notifications    Notification[]
   approvalRequests ApprovalRequest[]
   auditLogs        AuditLog[]
+  personalItems    PersonalItem[]
+  routines         Routine[]
 
   @@map("users")
 }
@@ -68,6 +76,13 @@ model UserPreference {
   quietHoursEnabled  Boolean  @default(false)
   quietHoursStart    String   @default("22:00")
   quietHoursEnd      String   @default("08:00")
+  dayStart           String   @default("07:00")
+  dayEnd             String   @default("22:30")
+  workDays           String   @default("1-5")
+  location           String?
+  webLookups         Boolean  @default(false)
+  vocabulary         String?
+  voice              String?
   customPreferences  Json?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
@@ -194,6 +209,8 @@ model ScheduledJob {
 
   userId     String         @db.Uuid
   user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  routineId  String?        @db.Uuid
+  routine    Routine?       @relation(fields: [routineId], references: [id], onDelete: Cascade)
   executions JobExecution[]
 
   @@index([userId, isActive, nextRunAt])
@@ -269,4 +286,54 @@ model SystemSetting {
   updatedAt DateTime @updatedAt
 
   @@map("system_settings")
+}
+
+/// Home and personal life. Work tasks stay in LeadDesk and are never copied here.
+model PersonalItem {
+  id        String           @id @default(uuid()) @db.Uuid
+  kind      PersonalItemKind
+  title     String
+  list      String?
+  isDone    Boolean          @default(false)
+  doneAt    DateTime?
+  dueAt     DateTime?
+  startAt   DateTime?
+  endAt     DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  userId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, isDone])
+  @@map("personal_items")
+}
+
+model Routine {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  time      String // HH:mm on the user's clock
+  days      String   @default("*") // cron day-of-week field
+  steps     Json // [{ id, title, minutes }]
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String        @db.Uuid
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logs   RoutineLog[]
+  jobs   ScheduledJob[]
+
+  @@index([userId])
+  @@map("routines")
+}
+
+model RoutineLog {
+  routineId String  @db.Uuid
+  date      String // YYYY-MM-DD on the user's calendar
+  done      Json // ids of finished steps
+  routine   Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+
+  @@id([routineId, date])
+  @@map("routine_logs")
 }

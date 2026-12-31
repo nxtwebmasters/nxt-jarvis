@@ -6,6 +6,8 @@ export interface MessageMetadata {
   approval?: { id: string; description: string };
   awaiting?: string;
   stopped?: boolean;
+  /** Why another model than the chosen one answered. */
+  notice?: string;
 }
 
 export interface ChatMessage {
@@ -21,7 +23,8 @@ export interface ChatMessage {
 
 export interface StreamHandlers {
   onMeta?: (meta: { streamId: string; conversationId: string; model: string }) => void;
-  onToken: (token: string) => void;
+  /** `speech` is how to say the text aloud, when that differs from how it is written. */
+  onToken: (token: string, speech?: string) => void;
 }
 
 export interface ChatDone {
@@ -40,7 +43,7 @@ export class ChatService {
 
   /** Sends a message and resolves when the reply is complete, or with null if it was stopped. */
   async send(
-    payload: { conversationId?: string; message: string; model?: string; agentName?: string; regenerate?: boolean },
+    payload: { conversationId?: string; message: string; model?: string; agentName?: string; regenerate?: boolean; spoken?: boolean },
     handlers: StreamHandlers
   ): Promise<ChatDone | null> {
     const res = await this.api.fetch('/assistant/chat', {
@@ -61,7 +64,7 @@ export class ChatService {
         const type = event.match(/^event: (.*)$/m)?.[1];
         const data = JSON.parse(event.match(/^data: (.*)$/m)?.[1] ?? '{}');
         if (type === 'meta') handlers.onMeta?.(data);
-        else if (type === 'token') handlers.onToken(data.content);
+        else if (type === 'token') handlers.onToken(data.content, data.speech);
         else if (type === 'done') return data;
         else if (type === 'error') throw new Error(data.message);
       }

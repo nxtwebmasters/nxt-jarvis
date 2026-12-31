@@ -16,6 +16,13 @@ export const updateSettingsSchema = z
     quietHoursEnabled: z.boolean(),
     quietHoursStart: time,
     quietHoursEnd: time,
+    dayStart: time,
+    dayEnd: time,
+    workDays: z.string().regex(/^[0-6](?:-[0-6])?(?:,[0-6](?:-[0-6])?)*$/, 'Choose the days.'),
+    location: z.string().trim().max(100).nullable(),
+    webLookups: z.boolean(),
+    vocabulary: z.string().trim().max(500).nullable(),
+    voice: z.string().regex(/^[a-z_]{1,40}$/).nullable(),
   })
   .partial();
 
@@ -36,6 +43,13 @@ export class UsersService {
       quietHoursEnabled: p?.quietHoursEnabled ?? false,
       quietHoursStart: p?.quietHoursStart ?? '22:00',
       quietHoursEnd: p?.quietHoursEnd ?? '08:00',
+      dayStart: p?.dayStart ?? '07:00',
+      dayEnd: p?.dayEnd ?? '22:30',
+      workDays: p?.workDays ?? '1-5',
+      location: p?.location ?? null,
+      webLookups: p?.webLookups ?? false,
+      vocabulary: p?.vocabulary ?? null,
+      voice: p?.voice ?? null,
     };
   }
 

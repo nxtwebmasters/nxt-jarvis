@@ -33,7 +33,7 @@ export class ApprovalsService {
         const result = await PlannerService.commitBlocks(userId, id, approval.payload as any, blocks);
         const { timezone } = await UsersService.getSettings(userId);
         const lines = result.blocks.map((b) => `- ${formatTime(b.startAt, timezone)}: ${b.title}`).join('\n');
-        return { status: 'APPROVED' as const, message: `Added to your LeadDesk calendar:\n\n${lines}` };
+        return { status: 'APPROVED' as const, message: `Added to your ${result.blocks.every((b) => b.source === 'personal') ? 'day' : result.blocks.some((b) => b.source === 'personal') ? 'day, with work blocks in your LeadDesk calendar' : 'LeadDesk calendar'}:\n\n${lines}` };
       }
       const toolName = approval.actionType.replace(/^TOOL:/, '');
       const message = await toolRegistryService.runApproved(userId, toolName, approval.payload);

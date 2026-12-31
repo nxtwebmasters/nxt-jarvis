@@ -16,6 +16,7 @@ import { agentsRouter } from './modules/orchestration/agents.router';
 import { automationRouter } from './modules/automation/automation.router';
 import { notificationsRouter } from './modules/notifications/notifications.router';
 import { schedulerRouter } from './modules/scheduler/scheduler.router';
+import { personalRouter } from './modules/personal/personal.router';
 import { usersRouter } from './modules/users/users.router';
 import { approvalsRouter } from './modules/approvals/approvals.router';
 
@@ -42,6 +43,7 @@ export function createApp(): Application {
   app.use('/api/v1/memory', memoryRouter);
   app.use('/api/v1/integrations', integrationsRouter);
   app.use('/api/v1/planner', plannerRouter);
+  app.use('/api/v1/personal', personalRouter);
   app.use('/api/v1/agents', agentsRouter);
   app.use('/api/v1/automation', automationRouter);
   app.use('/api/v1/notifications', notificationsRouter);

@@ -8,8 +8,9 @@ import { LeadDeskCalendarEvent, LeadDeskFollowUp, LeadDeskTask } from '../../int
 import { eventFrom, reminderFrom } from '../assistant/intent';
 import { ConversationsService } from '../conversations/conversations.service';
 import { MemoryService } from '../memory/memory.service';
-import { PlannerService, ScheduleBlock } from '../planner/planner.service';
+import { AgendaEntry, PlannerService, ScheduleBlock } from '../planner/planner.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
+import { clockLabel, todoLine } from './personal.tools';
 import { JarvisTool, ToolContext } from './tool.types';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
@@ -41,17 +42,25 @@ export const assistantTools: JarvisTool[] = [
     category: 'planner',
     access: 'read',
     requiresApproval: false,
-    description: "Propose a schedule for the user's day from their real tasks and meetings.",
+    description: "Propose a schedule for the user's day from their real tasks, meetings, to-dos and routines.",
     parameters: object(),
-    inputSchema: z.object({ date: day }),
+    inputSchema: z.object({ date: day, scope: z.enum(['all', 'personal', 'work']).default('all') }),
     fromModel: dayFromMessage,
-    execute: (userId, args) => PlannerService.proposeDailySchedule(userId, args.date),
-    render: (p: { approvalId: string | null; date: string; blocks: ScheduleBlock[]; reason?: string }, _args, tz) =>
-      p.approvalId
-        ? `Here is a plan for ${dayLabel(p.date)}, based on your LeadDesk tasks and calendar:\n\n${p.blocks
-            .map((b) => `- ${formatTime(b.startAt, tz)}–${formatTime(b.endAt, tz)}: **${b.title}** (${b.priority.toLowerCase()})`)
-            .join('\n')}\n\nNothing is on your calendar yet. Approve it to add these blocks, or open **Planner** to adjust them.`
-        : `I could not build a plan for ${dayLabel(p.date)}. ${p.reason}`,
+    execute: (userId, args) => PlannerService.proposeDailySchedule(userId, args.date, args.scope),
+    render: (p: { approvalId: string | null; date: string; blocks: ScheduleBlock[]; agenda: AgendaEntry[]; reason?: string; problem?: string }, _args, tz) => {
+      const time = (e: { startAt: string; endAt: string | null; allDay?: boolean }) =>
+        e.allDay ? 'All day' : `${formatTime(e.startAt, tz)}${e.endAt ? `–${formatTime(e.endAt, tz)}` : ''}`;
+      const lines = [
+        ...p.agenda.map((e) => ({ at: e.startAt, line: `- ${time(e)}: ${e.title}` })),
+        ...p.blocks.map((b) => ({ at: b.startAt, line: `- ${time(b)}: **${b.title}** (${b.source === 'personal' ? 'personal' : `work, ${b.priority.toLowerCase()}`})` })),
+      ]
+        .sort((a, b) => a.at.localeCompare(b.at))
+        .map((l) => l.line)
+        .join('\n');
+      const problem = p.problem ? `\n\n${p.problem}` : '';
+      if (!p.approvalId) return `${lines ? `Already on ${dayLabel(p.date)}:\n\n${lines}\n\n` : ''}${p.reason}${problem}`;
+      return `Here is a plan for ${dayLabel(p.date)}:\n\n${lines}\n\nThe items in bold are new and are not saved yet. Approve them, or adjust them in **Planner**.${problem}`;
+    },
   },
   {
     name: 'planner.briefing',
@@ -65,8 +74,10 @@ export const assistantTools: JarvisTool[] = [
     render: (b: Awaited<ReturnType<typeof PlannerService.getMorningBriefing>>, _args, tz) =>
       [
         b.summary,
-        b.topPriorities.length && `**Top priorities**\n\n${b.topPriorities.map((t) => taskLine(t, tz)).join('\n')}`,
+        b.topPriorities.length && `**Work**\n\n${b.topPriorities.map((t) => taskLine(t, tz)).join('\n')}`,
         b.todaysEvents.length && `**Calendar**\n\n${b.todaysEvents.map((e) => eventLine(e, tz)).join('\n')}`,
+        b.routines.length && `**Routines**\n\n${b.routines.map((r) => `- ${clockLabel(r.time)}: **${r.name}**${r.finished ? ' (done)' : ''}`).join('\n')}`,
+        b.todos.length && `**Personal**\n\n${b.todos.map((t) => todoLine(t, tz)).join('\n')}`,
         b.openFollowUps.length &&
           `**Follow-ups**\n\n${b.openFollowUps.map((f: LeadDeskFollowUp) => `- **${f.contactName}**: ${f.subject}`).join('\n')}`,
       ]
@@ -83,11 +94,16 @@ export const assistantTools: JarvisTool[] = [
     inputSchema: z.object({}),
     execute: (userId) => PlannerService.getEveningReview(userId),
     render: (r: Awaited<ReturnType<typeof PlannerService.getEveningReview>>, _args, tz) => {
-      const list = (tasks: LeadDeskTask[]) => tasks.map((t) => taskLine(t, tz)).join('\n');
+      const done = [...r.completedToday.map((t) => t.title), ...r.personalDone.map((t) => t.title), ...r.routines.filter((x) => x.finished).map((x) => x.name)];
+      const left = [
+        ...r.carryForwardSuggestions.map((t: LeadDeskTask) => taskLine(t, tz)),
+        ...r.personalOpen.map((t) => todoLine(t, tz)),
+        ...r.routines.filter((x) => !x.finished).map((x) => `- **${x.name}** (not finished today)`),
+      ];
       return [
-        `Today you completed ${r.completedCount} task${r.completedCount === 1 ? '' : 's'}. ${r.unfinishedCount} still open, ${r.overdueCount} overdue.`,
-        r.completedToday.length && `**Completed**\n\n${r.completedToday.map((t) => `- ${t.title}`).join('\n')}`,
-        r.carryForwardSuggestions.length && `**Next up**\n\n${list(r.carryForwardSuggestions)}`,
+        `Today you finished ${done.length} thing${done.length === 1 ? '' : 's'}.${r.workConnected && !r.problem ? ` ${r.unfinishedCount} work task${r.unfinishedCount === 1 ? '' : 's'} still open, ${r.overdueCount} overdue.` : ''}${r.problem ? ` ${r.problem}` : ''}`,
+        done.length && `**Done**\n\n${done.map((d) => `- ${d}`).join('\n')}`,
+        left.length && `**Still to do**\n\n${left.join('\n')}`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -114,10 +130,10 @@ export const assistantTools: JarvisTool[] = [
     inputSchema: z.object({ date: day }),
     fromModel: dayFromMessage,
     execute: (userId, args) => PlannerService.listEvents(userId, args.date),
-    render: ({ date, events }: { date: string; events: LeadDeskCalendarEvent[] }, _args, tz) =>
-      events.length
+    render: ({ date, events, problem }: { date: string; events: LeadDeskCalendarEvent[]; problem?: string }, _args, tz) =>
+      (events.length
         ? `Your calendar for ${dayLabel(date)}:\n\n${events.map((e) => eventLine(e, tz)).join('\n')}`
-        : `Your LeadDesk calendar is empty on ${dayLabel(date)}.`,
+        : `Your calendar is empty on ${dayLabel(date)}.`) + (problem ? `\n\n${problem}` : ''),
   },
   {
     name: 'calendar.create',

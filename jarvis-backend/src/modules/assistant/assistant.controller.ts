@@ -9,6 +9,7 @@ const chatSchema = z.object({
   model: z.string().optional(),
   agentName: z.string().optional(),
   regenerate: z.boolean().optional(),
+  spoken: z.boolean().optional(),
 });
 
 export class AssistantController {

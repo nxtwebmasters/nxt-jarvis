@@ -5,6 +5,7 @@ import { ChatMessage, ChatService } from '../../core/services/chat.service';
 import { VoiceService } from '../../core/services/voice.service';
 import { ApprovalCardComponent } from '../../shared/approval-card.component';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
+import { modelLabel } from '../../shared/model-label';
 import { Page } from '../../shared/page';
 
 interface Conversation {
@@ -74,6 +75,7 @@ const SPEAK_KEY = 'jarvis_speak_replies';
                 } @else {
                   <span class="animate-pulse text-slate-400">Thinking…</span>
                 }
+                @if (m.metadata?.notice) { <p class="mt-2 text-xs text-amber-300">{{ m.metadata?.notice }}</p> }
                 @if (m.metadata?.approval; as approval) {
                   <div class="mt-3">
                     @if (m.resolution) {
@@ -86,7 +88,7 @@ const SPEAK_KEY = 'jarvis_speak_replies';
                 @if (m.id) {
                   <div class="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
                     @if (m.metadata?.stopped) { <span>Stopped</span> }
-                    @if (m.modelUsed) { <span>{{ m.modelUsed }}</span> }
+                    @if (m.modelUsed) { <span>{{ label(m.modelUsed) }}</span> }
                     <button class="hover:text-white" (click)="copy(m.content)">Copy</button>
                     <button class="hover:text-white" (click)="speak(m.content)">Listen</button>
                     @if (last && m.modelUsed && !streaming()) {
@@ -125,7 +127,8 @@ export class ChatComponent extends Page implements OnInit {
   readonly voice = inject(VoiceService);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
-  readonly suggestions = ['Plan my day', 'What are my outstanding tasks?', 'What are my reminders?', 'What do you remember about me?'];
+  readonly label = modelLabel;
+  readonly suggestions = ['Good morning', 'Plan my day', 'Add milk and eggs to my shopping list', 'Create a morning routine at 7am with make bed, exercise and breakfast', 'What can you do?'];
   readonly conversations = signal<Conversation[]>([]);
   readonly activeId = signal<string | undefined>(undefined);
   readonly messages = signal<ChatMessage[]>([]);
@@ -141,6 +144,7 @@ export class ChatComponent extends Page implements OnInit {
   private stopRequested = false;
 
   ngOnInit(): void {
+    this.voice.warm();
     void this.loadConversations();
     const message = this.chat.handover();
     this.chat.handover.set(null);
@@ -231,6 +235,8 @@ export class ChatComponent extends Page implements OnInit {
     this.streaming.set(true);
     this.stopRequested = false;
     this.voice.stopSpeaking();
+    const speech = this.speakReplies() ? this.voice.startSpeech() : null;
+    let spoken = '';
     let reply: ChatMessage = { id: '', role: 'assistant', content: '' };
     this.messages.update((list) => [...list, reply]);
     this.scrollToEnd();
@@ -244,16 +250,18 @@ export class ChatComponent extends Page implements OnInit {
 
     try {
       const done = await this.chat.send(
-        { ...payload, conversationId: this.activeId() },
+        { ...payload, conversationId: this.activeId(), spoken: Boolean(speech) },
         {
           onMeta: (meta) => {
             this.streamId = meta.streamId;
             if (this.messages().includes(reply)) this.activeId.set(meta.conversationId);
             if (this.stopRequested) this.stop();
           },
-          onToken: (token) => {
+          onToken: (token, say) => {
             const follow = this.nearEnd();
             change({ content: reply.content + token });
+            spoken += say ?? token;
+            if (this.messages().includes(reply)) speech?.update(spoken);
             if (follow) this.scrollToEnd();
           },
         }
@@ -261,8 +269,9 @@ export class ChatComponent extends Page implements OnInit {
       if (done) change({ id: done.messageId, modelUsed: done.model, metadata: done.metadata });
       else if (!reply.content) drop();
       this.scrollToEnd();
-      if (this.speakReplies() && done && !done.metadata.stopped && this.messages().includes(reply)) void this.speak(reply.content);
+      speech?.end().catch((err) => this.error.set(err.message));
     } catch (err: any) {
+      if (speech) this.voice.stopSpeaking();
       if (!reply.content) drop();
       this.error.set(err.message);
     } finally {
@@ -274,6 +283,7 @@ export class ChatComponent extends Page implements OnInit {
 
   stop(): void {
     this.stopRequested = true;
+    this.voice.stopSpeaking();
     if (this.streamId) this.chat.stop(this.streamId).catch(() => undefined);
   }
 

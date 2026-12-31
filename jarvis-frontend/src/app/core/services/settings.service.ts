@@ -7,6 +7,15 @@ export interface Settings {
   timezone: string;
   workdayStart: string;
   workdayEnd: string;
+  workDays: string;
+  dayStart: string;
+  dayEnd: string;
+  location: string | null;
+  webLookups: boolean;
+  /** Names and words the speech recogniser should expect. */
+  vocabulary: string | null;
+  /** The voice Jarvis speaks with; null for the standard one. */
+  voice: string | null;
   defaultModel: string;
   voiceEnabled: boolean;
   quietHoursEnabled: boolean;

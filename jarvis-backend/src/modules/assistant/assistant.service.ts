@@ -1,8 +1,7 @@
 import crypto from 'crypto';
 import { Response } from 'express';
 import { prisma } from '../../infrastructure/database/prisma';
-import { openJarvisProvider } from '../models/openjarvis.provider';
-import { modelRouterService } from '../models/model-router.service';
+import { ModelPlan } from '../models/model-plan';
 import { AIMessage } from '../models/ai-provider.interface';
 import { AppError } from '../../common/errors/app-error';
 import { logger } from '../../infrastructure/logger/logger';
@@ -44,6 +43,8 @@ export class AssistantService {
     model?: string;
     agentName?: string;
     regenerate?: boolean;
+    /** The reply will be read aloud. */
+    spoken?: boolean;
     res: Response;
   }): Promise<void> {
     const { userId, model, regenerate, res } = params;
@@ -81,15 +82,11 @@ export class AssistantService {
       await prisma.message.create({ data: { conversationId: conversation.id, role: 'user', content: message } });
     }
 
-    const [health, context, settings] = await Promise.all([
-      openJarvisProvider.healthCheck(),
+    const [context, settings] = await Promise.all([
       UsersService.getDateContext(userId),
       UsersService.getSettings(userId),
     ]);
-    const preferred = [model, conversation.modelName, settings.defaultModel].find(
-      (name) => name && health.installedModels.includes(name)
-    );
-    const resolved = modelRouterService.resolveModel('simple_chat', health.installedModels, preferred ?? undefined);
+    const plan = await ModelPlan.create(userId, 'simple_chat', [model, conversation.modelName, settings.defaultModel]);
 
     // "Remind me to call Ali" -> "When?" -> "tomorrow at 3" is one request.
     const awaiting = (history.at(-1)?.metadata as any)?.awaiting as string | undefined;
@@ -105,7 +102,7 @@ export class AssistantService {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
-    writeSse(res, 'meta', { streamId, conversationId: conversation.id, model: resolved.model });
+    writeSse(res, 'meta', { streamId, conversationId: conversation.id, model: plan.model });
 
     let content = '';
     let result: EngineResult = {};
@@ -115,13 +112,14 @@ export class AssistantService {
         userId,
         message: request,
         context,
-        model: resolved.model,
+        plan,
+        spoken: params.spoken,
         history: history.map((m) => ({ role: m.role as AIMessage['role'], content: m.content })),
         systemPrompt: AGENT_DEFINITIONS[conversation.agentName]?.systemPrompt,
         signal: controller.signal,
-        onText: (text) => {
+        onText: (text, speech) => {
           content += text;
-          writeSse(res, 'token', { content: text });
+          writeSse(res, 'token', { content: text, speech });
         },
       });
     } catch (err: any) {
@@ -140,13 +138,13 @@ export class AssistantService {
       const byModel = !result.tool && !result.fixed && !result.awaiting;
       // Keep whatever was said, including a reply the user stopped early.
       if (content) {
-        const metadata = JSON.parse(JSON.stringify({ ...result, stopped: controller.signal.aborted || undefined }));
+        const metadata = JSON.parse(JSON.stringify({ ...result, notice: byModel ? plan.notice : undefined, stopped: controller.signal.aborted || undefined }));
         const saved = await prisma.message.create({
           data: {
             conversationId: conversation.id,
             role: 'assistant',
             content,
-            modelUsed: byModel ? resolved.model : null,
+            modelUsed: byModel ? plan.model : null,
             metadata,
           },
         });
@@ -155,7 +153,7 @@ export class AssistantService {
           writeSse(res, 'done', {
             messageId: saved.id,
             conversationId: conversation.id,
-            model: byModel ? resolved.model : null,
+            model: byModel ? plan.model : null,
             metadata,
           });
         }

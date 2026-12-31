@@ -2,18 +2,20 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SettingsService } from '../../core/services/settings.service';
+import { cloudService } from '../../shared/model-label';
+import { ProvidersComponent } from './providers.component';
 import { Page } from '../../shared/page';
 
 @Component({
   selector: 'app-models',
   standalone: true,
-  imports: [FormsModule, DecimalPipe],
+  imports: [FormsModule, DecimalPipe, ProvidersComponent],
   template: `
     <div class="page">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 class="page-title">AI models</h1>
-          <p class="page-note">Models run on this computer through Ollama. Choose the one for chat in Settings.</p>
+          <p class="page-note">Jarvis can use models on this computer, which are free and private, or a model from a service you connect.</p>
         </div>
         <button class="btn" [disabled]="busy()" (click)="test()">Test the chat model</button>
       </div>
@@ -23,7 +25,7 @@ import { Page } from '../../shared/page';
 
       <section class="card space-y-3">
         <div class="flex items-center justify-between">
-          <h2 class="card-title">Installed</h2>
+          <h2 class="card-title">On this computer</h2>
           @if (health(); as h) {
             <span [class]="h.ollamaStatus === 'up' ? 'badge badge-ok' : 'badge badge-warn'">Ollama {{ h.ollamaStatus === 'up' ? 'is running' : 'is not running' }}</span>
           }
@@ -56,6 +58,8 @@ import { Page } from '../../shared/page';
           </div>
         }
       </section>
+
+      <app-providers />
     </div>
   `,
 })
@@ -104,6 +108,11 @@ export class ModelsComponent extends Page implements OnInit {
     let result: any;
     const ok = await this.run(async () => {
       const model = this.settings.current()?.defaultModel;
+      const provider = cloudService(model) && model!.split('/')[1];
+      if (provider) {
+        result = await this.api.post(`/models/providers/${provider}/test`);
+        return;
+      }
       result = await this.api.post('/models/test', this.models().some((m) => m.name === model) ? { model } : {});
     });
     this.working.set(null);

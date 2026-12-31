@@ -53,3 +53,21 @@ def test_speech_round_trip():
 def test_wake_word():
     assert heard_wake_word(to_pcm16k(pipeline.synthesize("Hey Jarvis!")))
     assert not heard_wake_word(to_pcm16k(pipeline.synthesize("What is the weather like in the city today?")))
+
+
+@needs_models
+def test_voices():
+    offered = [v["id"] for v in client.get("/health").json()["capabilities"]["voices"]]
+    assert offered[-1] == "basic"
+    # An unknown voice still speaks.
+    for voice in {offered[0], "basic", "nobody"}:
+        spoken = client.post("/v1/voice/synthesize", json={"text": "Your next meeting is at 3 PM.", "voice": voice})
+        heard = pipeline.transcribe(spoken.content)["text"].lower()
+        assert "meeting" in heard and "3" in heard, (voice, heard)
+
+
+@needs_models
+def test_falls_back_to_the_basic_voice(monkeypatch):
+    monkeypatch.setattr(type(pipeline), "natural_ready", property(lambda self: True))
+    monkeypatch.setattr(pipeline, "_load_kokoro", lambda: 1 / 0)
+    assert len(pipeline.synthesize("Still here.")) > 10_000

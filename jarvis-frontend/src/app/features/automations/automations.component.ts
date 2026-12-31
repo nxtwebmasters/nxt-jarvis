@@ -1,25 +1,14 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SettingsService } from '../../core/services/settings.service';
+import { DAYS } from '../../shared/days';
 import { Page } from '../../shared/page';
 
 const AUTOMATIONS = [
-  { type: 'MORNING_BRIEFING', title: 'Morning briefing', note: 'Tasks, meetings and follow-ups for the day.', time: '08:30', days: '1-5' },
+  { type: 'MORNING_BRIEFING', title: 'Morning briefing', note: 'Work, routines and to-dos for the day.', time: '08:30', days: '1-5' },
   { type: 'DEADLINE_MONITOR', title: 'Deadline check', note: 'Tells you about tasks due today or overdue.', time: '14:00', days: '1-5' },
   { type: 'EVENING_REVIEW', title: 'Evening review', note: 'What you finished and what is left.', time: '18:00', days: '1-5' },
   { type: 'WEEKLY_REPORT', title: 'Weekly report', note: 'The LeadDesk weekly report.', time: '16:00', days: '5' },
-];
-
-const DAYS = [
-  { value: '*', label: 'Every day' },
-  { value: '1-5', label: 'Weekdays' },
-  { value: '1', label: 'Mondays' },
-  { value: '2', label: 'Tuesdays' },
-  { value: '3', label: 'Wednesdays' },
-  { value: '4', label: 'Thursdays' },
-  { value: '5', label: 'Fridays' },
-  { value: '6', label: 'Saturdays' },
-  { value: '0', label: 'Sundays' },
 ];
 
 const toCron = (time: string, days: string) => `${Number(time.slice(3))} ${Number(time.slice(0, 2))} * * ${days}`;

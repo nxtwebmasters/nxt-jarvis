@@ -71,6 +71,12 @@ describe('commands that create or change things', () => {
     });
   });
 
+  it('books anything with a day and time', () => {
+    expect(run('schedule dinner with family tomorrow at 8pm')).toMatchObject({ tool: 'calendar.create', args: { title: 'Dinner with family' } });
+    expect(run('I have a dentist appointment tomorrow at 4pm')).toMatchObject({ tool: 'calendar.create', args: { title: 'Dentist appointment' } });
+    expect(run('I have a headache')).toBeNull();
+  });
+
   it('saves memories', () => {
     expect(run('Remember that I prefer important work to be scheduled in the morning.')).toMatchObject({
       tool: 'memory.save',
@@ -119,7 +125,8 @@ describe('things Jarvis cannot do', () => {
     ['send a whatsapp message to Ali', 'nothing was sent'],
     ['text my wife that I am late', 'nothing was sent'],
     ['Can you check my unread emails?', 'no access to your email'],
-    ["What's the weather like today?", 'no internet access'],
+    ["what's the latest news?", 'cannot follow live news'],
+    ['turn off the lights', 'nothing changed'],
     ['call Ali', 'cannot make phone calls'],
     ['book a flight to Dubai', 'cannot buy, book or pay'],
     ['open Spotify', 'cannot control apps'],

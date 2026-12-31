@@ -8,7 +8,7 @@ Jarvis must operate without mandatory paid AI API keys or cloud LLM subscription
 
 ## Decision
 1. **Ollama** is the default local inference runtime (running natively on host or WSL2 for direct hardware access).
-2. Cloud inference providers remain disabled by default.
+2. Cloud inference providers remain disabled by default. *(Extended by ADR-005: users may connect their own.)*
 3. Implement a hardware-aware **Model Router** that selects quantized models appropriate for 16 GB CPU-first hosts:
    - Lightweight / fast chat / classification / extraction: `qwen2.5:1.5b` or `qwen2.5:3b`.
    - Reasoning / planning / coding (loaded on demand): `qwen2.5:7b-instruct-q4_K_M` or `qwen2.5-coder:7b-q4_K_M`.

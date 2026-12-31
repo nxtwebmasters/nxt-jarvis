@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { matchTask, selectTasks } from '../src/integrations/leaddesk/leaddesk.tasks';
+import { LeadDeskAuth } from '../src/integrations/leaddesk/leaddesk.auth';
 import { LeadDeskService } from '../src/integrations/leaddesk/leaddesk.service';
 import { AssistantEngine } from '../src/modules/assistant/assistant.engine';
 import { ApprovalsService } from '../src/modules/approvals/approvals.service';
 import { MemoryService } from '../src/modules/memory/memory.service';
+import { ModelPlan } from '../src/modules/models/model-plan';
 import { openJarvisProvider } from '../src/modules/models/openjarvis.provider';
-import { nextRun } from '../src/modules/scheduler/scheduler.service';
+import { nextRun } from '../src/common/cron';
 import { toolRegistryService } from '../src/modules/tools/tool-registry.service';
 import { UsersService } from '../src/modules/users/users.service';
 import { AppError } from '../src/common/errors/app-error';
@@ -18,13 +20,14 @@ const task = (title: string, extra = {}) =>
 async function ask(message: string, extra = {}) {
   let text = '';
   const result = await AssistantEngine.run({
-    userId: 'u', message, context, model: 'm', history: [], onText: (t) => (text += t), ...extra,
+    userId: 'u', message, context, plan: ModelPlan.local('m'), history: [], onText: (t) => (text += t), ...extra,
   });
   return { text, ...result };
 }
 
 beforeEach(() => {
   vi.spyOn(UsersService, 'getSettings').mockResolvedValue({ timezone: 'Asia/Karachi' } as any);
+  vi.spyOn(LeadDeskAuth, 'isConfigured').mockResolvedValue(true);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,9 +47,9 @@ describe('assistant engine', () => {
   });
 
   it('asks for confirmation when the model, not the user, chose to change something', async () => {
-    vi.spyOn(openJarvisProvider, 'executeAgent').mockResolvedValue({
-      content: '', model: 'm', toolCalls: [{ name: 'leaddesk_tasks_create', arguments: { title: 'Call Ali', due: 'tomorrow 3pm' } }],
-    });
+    vi.spyOn(openJarvisProvider, 'generate').mockImplementation(async function* () {
+      yield { content: '', done: true, toolCalls: [{ name: 'leaddesk_tasks_create', arguments: { title: 'Call Ali', due: 'tomorrow 3pm' } }] };
+    } as any);
     const create = vi.spyOn(LeadDeskService, 'createTask');
     const approval = vi.spyOn(prisma.approvalRequest, 'create').mockResolvedValue({ id: 'a1' } as any);
     const reply = await ask('I really must get that task about calling Ali written down tomorrow');

@@ -9,8 +9,8 @@ export interface Approval {
 /** Understands a plain "yes" or "no" to a pending question. */
 export function yesOrNo(text: string): 'approve' | 'reject' | null {
   const reply = text.toLowerCase().replace(/[^a-z' ]/g, '').trim();
-  if (/^(yes|yeah|yep|confirm|approve|go ahead|do it|yes please|yes (confirm|approve|go ahead|do it))$/.test(reply)) return 'approve';
-  if (/^(no|nope|cancel|reject|don't|no thanks|no thank you|no cancel|cancel (it|that))$/.test(reply)) return 'reject';
+  if (/^(yes|yeah|yep|yup|sure|okay|ok|of course|absolutely|confirm|approve|go ahead|go for it|do it|please do)( (please|sure|confirm|approve|go ahead|go for it|do it|do that|please do|thanks|thank you|jarvis))*$/.test(reply)) return 'approve';
+  if (/^(no|nope|nah|not now|cancel|reject|don't)( (thanks|thank you|cancel|don't|do that|it|that|not now|jarvis))*$/.test(reply)) return 'reject';
   return null;
 }
 

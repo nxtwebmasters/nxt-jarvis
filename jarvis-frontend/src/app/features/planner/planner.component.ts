@@ -10,6 +10,7 @@ interface Block {
   title: string;
   startAt: string;
   endAt: string;
+  source?: 'work' | 'personal';
 }
 
 @Component({
@@ -20,7 +21,7 @@ interface Block {
     <div class="page">
       <div>
         <h1 class="page-title">Planner</h1>
-        <p class="page-note">Jarvis fits your LeadDesk tasks around your calendar. Nothing is saved until you approve it.</p>
+        <p class="page-note">Jarvis fits work into your working hours and personal to-dos into the rest of the day, around meetings and routines. Nothing is saved until you approve it.</p>
       </div>
       @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
       @if (notice()) { <div class="notice markdown" [innerHTML]="notice() | markdown"></div> }
@@ -28,6 +29,13 @@ interface Block {
       <section class="card space-y-4">
         <div class="flex flex-wrap items-end gap-3">
           <label><span class="label">Day</span><input type="date" class="input" [(ngModel)]="date" /></label>
+          <label><span class="label">Plan</span>
+            <select class="input" [(ngModel)]="scope">
+              <option value="all">Work and personal</option>
+              <option value="personal">Personal only</option>
+              <option value="work">Work only</option>
+            </select>
+          </label>
           <button class="btn btn-primary" [disabled]="busy()" (click)="propose()">Suggest a plan</button>
           @if (settings.current(); as s) {
             <span class="pb-2 text-xs text-slate-400">Working hours {{ s.workdayStart }}–{{ s.workdayEnd }}, {{ s.timezone }}. Change them in Settings.</span>
@@ -35,6 +43,13 @@ interface Block {
         </div>
 
         @if (proposal(); as p) {
+          @if (p.problem) { <p class="text-sm text-amber-200">{{ p.problem }}</p> }
+          @if (p.agenda.length) {
+            <h2 class="card-title">Already on {{ p.date }}</h2>
+            @for (e of p.agenda; track e.startAt + e.title) {
+              <div class="row opacity-80"><span class="min-w-0 break-words">{{ e.title }}</span><span class="badge">{{ e.allDay ? 'All day' : settings.time(e.startAt) }}</span></div>
+            }
+          }
           @if (p.status === 'EMPTY') {
             <p class="text-sm text-slate-300">{{ p.reason }}</p>
           } @else {
@@ -42,6 +57,7 @@ interface Block {
             @for (b of blocks(); track b.taskId) {
               <div class="row flex-wrap">
                 <span class="min-w-40 flex-1 break-words">{{ b.title }}</span>
+                <span class="badge">{{ b.source === 'personal' ? 'Personal' : 'Work' }}</span>
                 <input type="time" class="input !w-auto" [attr.aria-label]="'Start time for ' + b.title" [ngModel]="settings.clock(b.startAt)" (change)="move(b, $any($event.target).value)" />
                 <span class="text-xs text-slate-400">to {{ settings.time(b.endAt) }}</span>
                 <button class="btn btn-small" (click)="drop(b)">Remove</button>
@@ -50,7 +66,7 @@ interface Block {
               <p class="empty">You removed every block.</p>
             }
             <div class="flex gap-2">
-              <button class="btn btn-primary" [disabled]="busy() || !blocks().length" (click)="approve()">Approve and add to calendar</button>
+              <button class="btn btn-primary" [disabled]="busy() || !blocks().length" (click)="approve()">Approve plan</button>
               <button class="btn" [disabled]="busy()" (click)="reject()">Discard</button>
             </div>
           }
@@ -63,7 +79,17 @@ interface Block {
           <button class="btn" [disabled]="busy()" (click)="loadWeekly()">Weekly report</button>
         </div>
         @if (evening(); as r) {
-          <p class="text-sm text-slate-200">Completed today: {{ r.completedCount }}. Still open: {{ r.unfinishedCount }} ({{ r.overdueCount }} overdue).</p>
+          @if (r.problem) { <p class="text-sm text-amber-200">{{ r.problem }}</p> }
+          @if (r.workConnected && !r.problem) {
+            <p class="text-sm text-slate-200">Work completed today: {{ r.completedCount }}. Still open: {{ r.unfinishedCount }} ({{ r.overdueCount }} overdue).</p>
+          }
+          <p class="text-sm text-slate-200">Personal to-dos done today: {{ r.personalDone.length }}. Still open: {{ r.personalOpenCount }}.</p>
+          @for (x of r.routines; track x.id) {
+            <div class="row"><span>{{ x.name }}</span><span class="badge" [class.badge-ok]="x.finished">{{ x.finished ? 'Done' : 'Not finished' }}</span></div>
+          }
+          @for (t of r.personalDone; track t.id) {
+            <div class="row"><span>{{ t.title }}</span><span class="badge badge-ok">Done</span></div>
+          }
           @for (t of r.completedToday; track t.id) {
             <div class="row"><span>{{ t.title }}</span><span class="badge badge-ok">Done</span></div>
           }
@@ -89,6 +115,7 @@ export class PlannerComponent extends Page implements OnInit {
   readonly evening = signal<any>(null);
   readonly weekly = signal<string | null>(null);
   date = '';
+  scope = 'all';
 
   async ngOnInit(): Promise<void> {
     const { timezone } = this.settings.current() ?? (await this.settings.load().catch(() => ({ timezone: undefined })));
@@ -97,7 +124,7 @@ export class PlannerComponent extends Page implements OnInit {
 
   async propose(): Promise<void> {
     await this.run(async () => {
-      const proposal = await this.api.post('/planner/propose', this.date ? { date: this.date } : {});
+      const proposal = await this.api.post('/planner/propose', { scope: this.scope, ...(this.date ? { date: this.date } : {}) });
       this.proposal.set(proposal);
       this.blocks.set(proposal.blocks);
     });

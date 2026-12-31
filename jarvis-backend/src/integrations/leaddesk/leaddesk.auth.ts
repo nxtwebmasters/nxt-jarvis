@@ -32,6 +32,10 @@ export class LeadDeskAuth {
     });
   }
 
+  static async isConfigured(userId: string): Promise<boolean> {
+    return this.getCredentials(userId).then(() => true, () => false);
+  }
+
   static async getCredentials(userId: string): Promise<LeadDeskCredentials> {
     const row = await prisma.systemSetting.findUnique({ where: { key: settingKey(userId) } });
     if (row?.value && typeof row.value === 'object') {

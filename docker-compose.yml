@@ -96,6 +96,7 @@ services:
     restart: unless-stopped
     environment:
       WAKE_THRESHOLD: ${WAKE_THRESHOLD:-0.5}
+      WHISPER_THREADS: ${WHISPER_THREADS:-0}
     ports:
       - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:8200:8200"
 

@@ -1,13 +1,15 @@
-import cronParser from 'cron-parser';
 import { ScheduledJob } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../infrastructure/database/prisma';
 import { AppError } from '../../common/errors/app-error';
+import { nextRun } from '../../common/cron';
+import { matchTitles } from '../../common/text-match';
 import { localDateString } from '../../common/timezone';
 import { logger } from '../../infrastructure/logger/logger';
 import { LeadDeskService } from '../../integrations/leaddesk/leaddesk.service';
 import { selectTasks } from '../../integrations/leaddesk/leaddesk.tasks';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RoutinesService } from '../personal/routines.service';
 import { PlannerService } from '../planner/planner.service';
 import { UsersService } from '../users/users.service';
 
@@ -32,17 +34,6 @@ export const createJobSchema = z
   .refine((j) => j.jobType !== 'REMINDER' || j.name, 'Say what the reminder is about.');
 
 export const updateJobSchema = z.object({ isActive: z.boolean().optional(), cronExpr: z.string().max(100).optional() });
-
-export function nextRun(cronExpr: string, timezone: string, after = new Date()): Date {
-  if (cronExpr.trim().split(/\s+/).length !== 5) {
-    throw new AppError('VALIDATION_ERROR', 'The schedule must have five parts, for example "0 8 * * 1-5".', 400);
-  }
-  try {
-    return cronParser.parseExpression(cronExpr, { currentDate: after, tz: timezone }).next().toDate();
-  } catch {
-    throw new AppError('VALIDATION_ERROR', `"${cronExpr}" is not a valid schedule.`, 400);
-  }
-}
 
 export class SchedulerService {
   private static timer: NodeJS.Timeout | null = null;
@@ -90,7 +81,7 @@ export class SchedulerService {
 
   static async listJobs(userId: string) {
     return prisma.scheduledJob.findMany({
-      where: { userId },
+      where: { userId, routineId: null },
       orderBy: [{ isActive: 'desc' }, { nextRunAt: 'asc' }],
       include: { executions: { orderBy: { startedAt: 'desc' }, take: 3 } },
       take: 100,
@@ -103,6 +94,22 @@ export class SchedulerService {
       orderBy: { nextRunAt: 'asc' },
       take: 50,
     });
+  }
+
+  /** Cancels the one reminder the user described. */
+  static async cancelReminder(userId: string, description: string) {
+    const reminders = (await this.listReminders(userId)).map((j) => ({ ...j, title: j.name }));
+    const matches = matchTitles(reminders, description);
+    if (matches.length !== 1) {
+      const names = (matches.length ? matches : reminders).slice(0, 8).map((r) => `- ${r.name}`).join('\n');
+      throw new AppError(
+        'NOT_FOUND',
+        reminders.length ? `${matches.length ? 'More than one reminder matches' : 'I could not find a reminder for'} "${description}". Nothing was cancelled. You have:\n\n${names}` : 'You have no reminders to cancel.',
+        404
+      );
+    }
+    await prisma.scheduledJob.delete({ where: { id: matches[0].id } });
+    return matches[0];
   }
 
   static async updateJob(userId: string, id: string, input: z.infer<typeof updateJobSchema>) {
@@ -210,6 +217,11 @@ export class SchedulerService {
     switch (job.jobType) {
       case 'REMINDER':
         return notify('Reminder', job.name, 'REMINDER');
+      case 'ROUTINE': {
+        const routine = (await RoutinesService.forDate(job.userId)).find((r) => r.id === job.routineId);
+        if (!routine || routine.finished) return { skipped: true };
+        return notify(routine.name, `Time for your ${routine.name.toLowerCase()}: ${routine.steps.filter((s) => !s.done).map((s) => s.title).join(', ')}.`, 'REMINDER');
+      }
       case 'MORNING_BRIEFING':
         return notify('Morning briefing', (await PlannerService.getMorningBriefing(job.userId)).summary);
       case 'EVENING_REVIEW': {

@@ -1,14 +1,20 @@
+import { PersonalItem } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../infrastructure/database/prisma';
 import { LeadDeskService } from '../../integrations/leaddesk/leaddesk.service';
-import { LeadDeskCalendarEvent, LeadDeskPriority, LeadDeskTask } from '../../integrations/leaddesk/leaddesk.types';
+import { LeadDeskCalendarEvent, LeadDeskFollowUp, LeadDeskPriority, LeadDeskTask } from '../../integrations/leaddesk/leaddesk.types';
 import { isOpen, scoreTask, selectTasks } from '../../integrations/leaddesk/leaddesk.tasks';
 import { AppError } from '../../common/errors/app-error';
-import { localDateString, safeTimezone, wallClockToDate } from '../../common/timezone';
+import { addDays, formatTime, localDateString, safeTimezone, wallClockToDate } from '../../common/timezone';
+import { PersonalService } from '../personal/personal.service';
+import { RoutinesService, runsOn } from '../personal/routines.service';
 
 const FOCUS_PREFIX = '[Focus] ';
-const BLOCK_MS = 60 * 60_000;
+const WORK_BLOCK_MS = 60 * 60_000;
+const PERSONAL_BLOCK_MS = 30 * 60_000;
 const STEP_MS = 30 * 60_000;
+
+export type PlanScope = 'all' | 'personal' | 'work';
 
 export interface ScheduleBlock {
   taskId: string;
@@ -16,6 +22,17 @@ export interface ScheduleBlock {
   priority: LeadDeskPriority;
   startAt: string;
   endAt: string;
+  /** Proposals saved before personal planning existed have no source and are work. */
+  source?: 'work' | 'personal';
+}
+
+/** Something already fixed on the day: a meeting, a personal event, a to-do planned earlier or a routine. */
+export interface AgendaEntry {
+  title: string;
+  kind: 'event' | 'routine';
+  startAt: string;
+  endAt: string | null;
+  allDay: boolean;
 }
 
 /** The user's edits to a proposal: blocks left out are dropped, and times may be moved. */
@@ -24,10 +41,38 @@ export const approvedBlocksSchema = z
   .min(1, 'Keep at least one block.')
   .optional();
 
+interface WorkData {
+  tasks: LeadDeskTask[];
+  events: LeadDeskCalendarEvent[];
+  followUps: LeadDeskFollowUp[];
+  connected: boolean;
+  /** Set when LeadDesk is connected but did not answer, so the user is not shown a falsely empty day. */
+  problem?: string;
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 export class PlannerService {
   private static async getTimezone(userId: string): Promise<string> {
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
     return safeTimezone(user?.timezone);
+  }
+
+  /** Work from LeadDesk. Personal planning still works when it is not connected or not running. */
+  private static async getWork(userId: string): Promise<WorkData> {
+    try {
+      const [tasks, events, followUps] = await Promise.all([
+        LeadDeskService.listTasks(userId),
+        LeadDeskService.listCalendarEvents(userId),
+        LeadDeskService.listFollowUps(userId),
+      ]);
+      return { tasks, events, followUps, connected: true };
+    } catch (err) {
+      const empty = { tasks: [], events: [], followUps: [] };
+      if (err instanceof AppError && err.code === 'LEADDESK_NOT_CONFIGURED') return { ...empty, connected: false };
+      const why = err instanceof AppError && err.code === 'LEADDESK_API_ERROR' ? 'LeadDesk refused my request (check your token on the LeadDesk page)' : 'I could not reach LeadDesk';
+      return { ...empty, connected: true, problem: `${why}, so work tasks and meetings are missing here.` };
+    }
   }
 
   private static eventDate(event: LeadDeskCalendarEvent, timezone: string): string {
@@ -42,35 +87,73 @@ export class PlannerService {
     return event.type !== 'TASK' && event.type !== 'FOLLOW_UP';
   }
 
+  private static async personalEvents(userId: string, date: string, timezone: string): Promise<LeadDeskCalendarEvent[]> {
+    const items = await PersonalService.eventsBetween(userId, this.at(date, '00:00', timezone), this.at(addDays(date, 1), '00:00', timezone));
+    return items.map((i) => ({
+      id: i.id,
+      title: i.title,
+      type: 'PERSONAL' as const,
+      startAt: i.startAt!.toISOString(),
+      endAt: i.endAt?.toISOString() ?? null,
+      allDay: false,
+    }));
+  }
+
+  private static at(date: string, hhmm: string, timezone: string): Date {
+    const [year, month, day] = date.split('-').map(Number);
+    const [hour, minute] = hhmm.split(':').map(Number);
+    return wallClockToDate({ year, month, day, hour, minute }, timezone);
+  }
+
+  private static appointmentsOn(work: WorkData, personal: LeadDeskCalendarEvent[], date: string, timezone: string) {
+    return [...work.events.filter((e) => this.isAppointment(e) && this.eventDate(e, timezone) === date), ...personal].sort((a, b) =>
+      a.startAt.localeCompare(b.startAt)
+    );
+  }
+
   static scoreTask(task: LeadDeskTask, now = new Date()): number {
     return scoreTask(task, now);
   }
 
   static async listEvents(userId: string, dateStr?: string) {
-    const [events, timezone] = await Promise.all([LeadDeskService.listCalendarEvents(userId), this.getTimezone(userId)]);
+    const [work, timezone] = await Promise.all([this.getWork(userId), this.getTimezone(userId)]);
     const date = dateStr ?? localDateString(new Date(), timezone);
-    return {
-      date,
-      events: events.filter((e) => this.isAppointment(e) && this.eventDate(e, timezone) === date),
-    };
+    const personal = await this.personalEvents(userId, date, timezone);
+    return { date, events: this.appointmentsOn(work, personal, date, timezone), problem: work.problem };
   }
 
   static async getMorningBriefing(userId: string) {
-    const [tasks, followUps, events, prefs, timezone] = await Promise.all([
-      LeadDeskService.listTasks(userId),
-      LeadDeskService.listFollowUps(userId),
-      LeadDeskService.listCalendarEvents(userId),
+    const [work, prefs, timezone, todos, allRoutines] = await Promise.all([
+      this.getWork(userId),
       prisma.userPreference.findUnique({ where: { userId } }),
       this.getTimezone(userId),
+      PersonalService.openTodos(userId),
+      RoutinesService.forDate(userId),
     ]);
 
     const now = new Date();
     const todayStr = localDateString(now, timezone);
-    const openTasks = selectTasks(tasks, { filter: 'open' }, timezone, now);
-    const overdue = selectTasks(tasks, { filter: 'overdue' }, timezone, now);
-    const todaysEvents = events.filter((e) => this.isAppointment(e) && this.eventDate(e, timezone) === todayStr);
-    const openFollowUps = followUps.filter((f) => f.status === 'OPEN' || f.status === 'WAITING');
-    const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+    const openTasks = selectTasks(work.tasks, { filter: 'open' }, timezone, now);
+    const overdue = selectTasks(work.tasks, { filter: 'overdue' }, timezone, now);
+    const todaysEvents = this.appointmentsOn(work, await this.personalEvents(userId, todayStr, timezone), todayStr, timezone);
+    const openFollowUps = work.followUps.filter((f) => f.status === 'OPEN' || f.status === 'WAITING');
+    const routines = allRoutines.filter((r) => r.dueToday);
+    const pendingRoutines = routines.filter((r) => !r.finished);
+
+    const personal = [
+      pendingRoutines.length && count(pendingRoutines.length, 'routine'),
+      todos.length && count(todos.length, 'personal to-do'),
+    ].filter(Boolean);
+    const parts = [
+      work.connected && !work.problem
+        ? `You have ${count(openTasks.length, 'open task')} (${overdue.length} overdue), ` +
+          `${count(todaysEvents.length, 'calendar event')} today, and ${count(openFollowUps.length, 'open follow-up')}.` +
+          (openTasks.length ? ` Your top priority is "${openTasks[0].title}".` : '')
+        : `You have ${count(todaysEvents.length, 'event')} today.`,
+      personal.length ? `At home: ${personal.join(' and ')}.` : '',
+      pendingRoutines.length ? `Next routine: ${pendingRoutines[0].name}, ${formatTime(this.at(todayStr, pendingRoutines[0].time, timezone), timezone)}.` : '',
+      work.problem ?? '',
+    ];
 
     return {
       date: todayStr,
@@ -78,70 +161,103 @@ export class PlannerService {
         start: prefs?.workdayStart ?? '09:00',
         end: prefs?.workdayEnd ?? '18:00',
       },
-      summary:
-        `You have ${count(openTasks.length, 'open task')} (${overdue.length} overdue), ` +
-        `${count(todaysEvents.length, 'calendar event')} today, and ${count(openFollowUps.length, 'open follow-up')}.` +
-        (openTasks.length ? ` Your top priority is "${openTasks[0].title}".` : ''),
+      workConnected: work.connected,
+      summary: parts.filter(Boolean).join(' '),
       topPriorities: openTasks.slice(0, 5),
       overdueTasks: overdue,
       todaysEvents,
       openFollowUps: openFollowUps.slice(0, 5),
+      todos: todos.slice(0, 8),
+      routines,
     };
   }
 
-  static async proposeDailySchedule(userId: string, dateStr?: string) {
-    const [tasks, events, prefs, timezone] = await Promise.all([
-      LeadDeskService.listTasks(userId),
-      LeadDeskService.listCalendarEvents(userId),
+  /**
+   * Fits work into working hours and personal to-dos into the rest of the day,
+   * around meetings, personal events and routines.
+   */
+  static async proposeDailySchedule(userId: string, dateStr?: string, scope: PlanScope = 'all') {
+    const [work, prefs, timezone, todos] = await Promise.all([
+      this.getWork(userId),
       prisma.userPreference.findUnique({ where: { userId } }),
       this.getTimezone(userId),
+      PersonalService.openTodos(userId),
     ]);
     const now = new Date();
-    const targetDate = dateStr || localDateString(now, timezone);
-    const atClock = (hhmm: string) => {
-      const [year, month, day] = targetDate.split('-').map(Number);
-      const [hour, minute] = hhmm.split(':').map(Number);
-      return wallClockToDate({ year, month, day, hour, minute }, timezone).getTime();
-    };
-    const dayEnd = atClock(prefs?.workdayEnd ?? '18:00');
-    // Never plan time that has already passed.
-    let cursor = Math.max(atClock(prefs?.workdayStart ?? '09:00'), Math.ceil(now.getTime() / STEP_MS) * STEP_MS);
+    const date = dateStr || localDateString(now, timezone);
+    const at = (hhmm: string) => this.at(date, hhmm, timezone).getTime();
+    const routines = (await RoutinesService.forDate(userId, date)).filter((r) => r.isActive && runsOn(r.days, date) && !r.finished);
 
-    const todaysEvents = events.filter((e) => this.isAppointment(e) && this.eventDate(e, timezone) === targetDate);
-    const alreadyPlanned = new Set(
-      todaysEvents.filter((e) => e.title.startsWith(FOCUS_PREFIX)).map((e) => e.title.slice(FOCUS_PREFIX.length))
-    );
-    const busy = todaysEvents
+    const events = this.appointmentsOn(work, await this.personalEvents(userId, date, timezone), date, timezone);
+    const agenda: AgendaEntry[] = [
+      ...events.map((e) => ({ title: e.title, kind: 'event' as const, startAt: e.startAt, endAt: e.endAt ?? null, allDay: e.allDay })),
+      ...routines.map((r) => ({
+        title: r.name,
+        kind: 'routine' as const,
+        startAt: new Date(at(r.time)).toISOString(),
+        endAt: new Date(at(r.time) + r.minutes * 60_000).toISOString(),
+        allDay: false,
+      })),
+    ]
+      .filter((e) => e.allDay || Date.parse(e.endAt ?? e.startAt) + (e.endAt ? 0 : WORK_BLOCK_MS) > now.getTime())
+      .sort((a, b) => a.startAt.localeCompare(b.startAt));
+
+    const busy = agenda
       .filter((e) => !e.allDay)
       .map((e) => {
         const start = new Date(e.startAt).getTime();
-        return { start, end: e.endAt ? new Date(e.endAt).getTime() : start + BLOCK_MS };
+        return { start, end: e.endAt ? new Date(e.endAt).getTime() : start + WORK_BLOCK_MS };
       });
-    const queue = tasks
+    // Never plan time that has already passed.
+    const earliest = Math.ceil(now.getTime() / STEP_MS) * STEP_MS;
+    const fill = (windows: Array<[number, number]>, items: Array<Omit<ScheduleBlock, 'startAt' | 'endAt'>>, length: number) => {
+      const queue = [...items];
+      const blocks: ScheduleBlock[] = [];
+      for (const [from, to] of windows) {
+        let cursor = Math.max(from, earliest);
+        while (queue.length && cursor + length <= to) {
+          const end = cursor + length;
+          if (busy.some((b) => cursor < b.end && end > b.start)) {
+            cursor += STEP_MS;
+            continue;
+          }
+          blocks.push({ ...queue.shift()!, startAt: new Date(cursor).toISOString(), endAt: new Date(end).toISOString() });
+          cursor = end;
+        }
+      }
+      return blocks;
+    };
+
+    const workStart = at(prefs?.workdayStart ?? '09:00');
+    const workEnd = at(prefs?.workdayEnd ?? '18:00');
+    const isWorkday = runsOn(prefs?.workDays ?? '1-5', date);
+    const alreadyPlanned = new Set(
+      events.filter((e) => e.title.startsWith(FOCUS_PREFIX)).map((e) => e.title.slice(FOCUS_PREFIX.length))
+    );
+    const openWork = work.tasks
       .filter((t) => isOpen(t) && !alreadyPlanned.has(t.title))
       .sort((a, b) => scoreTask(b, now) - scoreTask(a, now));
+    const planWork = scope === 'work' || (scope === 'all' && isWorkday);
+    const workBlocks = planWork
+      ? fill([[workStart, workEnd]], openWork.map((t) => ({ taskId: t.id, title: t.title, priority: t.priority, source: 'work' as const })), WORK_BLOCK_MS)
+      : [];
 
-    const blocks: ScheduleBlock[] = [];
-    for (const task of queue) {
-      while (cursor + BLOCK_MS <= dayEnd && busy.some((b) => cursor < b.end && cursor + BLOCK_MS > b.start)) {
-        cursor += STEP_MS;
-      }
-      if (cursor + BLOCK_MS > dayEnd) break;
-      blocks.push({
-        taskId: task.id,
-        title: task.title,
-        priority: task.priority,
-        startAt: new Date(cursor).toISOString(),
-        endAt: new Date(cursor + BLOCK_MS).toISOString(),
-      });
-      cursor += BLOCK_MS;
-    }
+    const dayStart = at(prefs?.dayStart ?? '07:00');
+    const dayEnd = at(prefs?.dayEnd ?? '22:30');
+    const personalWindows: Array<[number, number]> = isWorkday ? [[dayStart, workStart], [workEnd, dayEnd]] : [[dayStart, dayEnd]];
+    busy.push(...workBlocks.map((b) => ({ start: Date.parse(b.startAt), end: Date.parse(b.endAt) })));
+    const openTodos = todos.filter((t) => !t.startAt || localDateString(t.startAt, timezone) !== date);
+    // After-work time comes first: few people want errands before the office.
+    const windows = isWorkday ? [personalWindows[1], personalWindows[0]] : personalWindows;
+    const personalBlocks =
+      scope === 'work'
+        ? []
+        : fill(windows, openTodos.map((t) => ({ taskId: t.id, title: t.title, priority: 'MEDIUM' as const, source: 'personal' as const })), PERSONAL_BLOCK_MS);
 
+    const blocks = [...workBlocks, ...personalBlocks].sort((a, b) => a.startAt.localeCompare(b.startAt));
+    const base = { date, blocks, agenda, problem: work.problem };
     if (!blocks.length) {
-      const reason = queue.length
-        ? 'There is no free working time left on that day.'
-        : 'There are no open tasks left to schedule.';
-      return { approvalId: null, date: targetDate, blocks, status: 'EMPTY' as const, reason };
+      return { ...base, approvalId: null, status: 'EMPTY' as const, reason: this.whyEmpty(scope, isWorkday, openWork.length, openTodos.length, work) };
     }
 
     // Only the latest proposal can be approved, so an old one cannot double-book the day.
@@ -153,15 +269,23 @@ export class PlannerService {
       data: {
         userId,
         actionType: 'PLAN_COMMIT',
-        description: `Proposed daily schedule for ${targetDate} (${blocks.length} task blocks).`,
-        payload: { date: targetDate, blocks } as any,
+        description: `Proposed daily schedule for ${date} (${count(blocks.length, 'block')}).`,
+        payload: { date, blocks } as any,
       },
     });
-
-    return { approvalId: approval.id, date: targetDate, blocks, status: approval.status };
+    return { ...base, approvalId: approval.id, status: approval.status };
   }
 
-  /** Adds approved blocks to the LeadDesk calendar, skipping any that an earlier attempt already added. */
+  private static whyEmpty(scope: PlanScope, isWorkday: boolean, openWork: number, openTodos: number, work: WorkData): string {
+    const workHidden = openWork > 0 && scope !== 'work' && !(scope === 'all' && isWorkday);
+    if (openTodos && scope !== 'work') return 'There is no free time left on that day.';
+    if (workHidden && !isWorkday) return `It is a day off and you have no personal to-dos. To plan your ${count(openWork, 'work task')} anyway, say "plan my work day".`;
+    if (openWork && scope !== 'personal') return 'There is no free working time left on that day.';
+    if (scope === 'work' && !work.connected) return 'LeadDesk is not connected, so I have no work tasks to plan.';
+    return 'You have no open to-dos to schedule. Add some, for example "add fix the kitchen tap to my to-do list".';
+  }
+
+  /** Adds approved blocks to the day, skipping any that an earlier attempt already added. */
   static async commitBlocks(
     userId: string,
     approvalId: string,
@@ -180,13 +304,20 @@ export class PlannerService {
     const committed = [...(payload.committed ?? [])];
     for (const block of blocks) {
       if (committed.includes(block.taskId)) continue;
-      await LeadDeskService.createCalendarEvent(userId, {
-        title: `${FOCUS_PREFIX}${block.title}`.slice(0, 180),
-        eventType: 'TASK',
-        startAt: block.startAt,
-        endAt: block.endAt,
-        allDay: false,
-      });
+      if (block.source === 'personal') {
+        await prisma.personalItem.updateMany({
+          where: { id: block.taskId, userId },
+          data: { startAt: new Date(block.startAt), endAt: new Date(block.endAt) },
+        });
+      } else {
+        await LeadDeskService.createCalendarEvent(userId, {
+          title: `${FOCUS_PREFIX}${block.title}`.slice(0, 180),
+          eventType: 'TASK',
+          startAt: block.startAt,
+          endAt: block.endAt,
+          allDay: false,
+        });
+      }
       committed.push(block.taskId);
       await prisma.approvalRequest.update({
         where: { id: approvalId },
@@ -197,29 +328,36 @@ export class PlannerService {
   }
 
   static async getEveningReview(userId: string) {
-    const [tasks, timezone] = await Promise.all([
-      LeadDeskService.listTasks(userId),
-      this.getTimezone(userId),
-    ]);
+    const [work, timezone, todos] = await Promise.all([this.getWork(userId), this.getTimezone(userId), PersonalService.openTodos(userId)]);
     const now = new Date();
     const todayStr = localDateString(now, timezone);
+    const [personalDone, allRoutines] = await Promise.all([
+      PersonalService.doneSince(userId, this.at(todayStr, '00:00', timezone)),
+      RoutinesService.forDate(userId),
+    ]);
 
-    const completedToday = tasks.filter(
+    const completedToday = work.tasks.filter(
       (t) =>
         t.status === 'COMPLETED' &&
         t.completedAt &&
         localDateString(new Date(t.completedAt), timezone) === todayStr
     );
-    const unfinished = selectTasks(tasks, { filter: 'open' }, timezone, now);
-    const overdue = selectTasks(tasks, { filter: 'overdue' }, timezone, now);
+    const unfinished = selectTasks(work.tasks, { filter: 'open' }, timezone, now);
+    const overdue = selectTasks(work.tasks, { filter: 'overdue' }, timezone, now);
 
     return {
       date: todayStr,
+      workConnected: work.connected,
+      problem: work.problem,
       completedCount: completedToday.length,
       unfinishedCount: unfinished.length,
       overdueCount: overdue.length,
       completedToday,
       carryForwardSuggestions: unfinished.slice(0, 5),
+      personalDone: personalDone as PersonalItem[],
+      personalOpen: todos.slice(0, 5),
+      personalOpenCount: todos.length,
+      routines: allRoutines.filter((r) => r.dueToday),
     };
   }
 

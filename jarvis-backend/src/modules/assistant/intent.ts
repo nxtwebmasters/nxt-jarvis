@@ -1,9 +1,11 @@
 import { DateContext, parseDay, parseNaturalDate } from '../../common/natural-date';
+import { detectPersonalIntent } from './personal.intent';
 
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 
 export type Intent =
-  | { kind: 'tool'; tool: string; args: Record<string, unknown> }
+  /** With onlyIfMatch, the phrase is ordinary conversation unless there is something to act on. */
+  | { kind: 'tool'; tool: string; args: Record<string, unknown>; onlyIfMatch?: boolean }
   /** The request is clear but incomplete; the user's next message is appended to it. */
   | { kind: 'clarify'; question: string }
   /** A fixed answer, for questions where the model tends to claim abilities it does not have. */
@@ -16,15 +18,16 @@ const reply = (text: string): Intent => ({ kind: 'reply', text });
 
 const CAPABILITIES = `I'm Jarvis, your personal assistant. I run on this computer. I can:
 
-- Create, list, change and complete your **LeadDesk tasks** and follow-ups
-- **Plan your day** around your calendar, and book events once you confirm
-- Set **reminders**, and run morning briefings and evening reviews
+- **Plan your day**: work, home or both, around your calendar
+- Run your **daily routines** and keep your **shopping** and other lists
+- Keep personal to-dos, and your **LeadDesk tasks** and follow-ups for work
+- Set **reminders** and timers, and give morning briefings and evening reviews
 - **Remember** facts and preferences you tell me
 - Answer questions, write drafts and summarise text you paste in
 
-I cannot send messages, browse the internet, or control other apps.
+If you turn on internet lookups in Settings, I can also check facts and the weather. I cannot send messages or control other apps and devices.
 
-Try "Plan my day" or "Remind me to call Ali tomorrow at 3".`;
+Try "Good morning", "Add milk to my shopping list" or "Plan my evening".`;
 
 /** Requests Jarvis cannot carry out, answered honestly along with what it can do instead. */
 const UNSUPPORTED: Array<[RegExp, string]> = [
@@ -37,16 +40,20 @@ const UNSUPPORTED: Array<[RegExp, string]> = [
     'I have no access to your email. Paste a message here and I can summarise it or draft a reply.',
   ],
   [
-    /\b(?:weather|forecast)\b.*\b(?:today|tomorrow|now|like|in|this|for)\b|\b(?:latest|today's|current|breaking)\s+(?:news|headlines|stock|exchange)\b|^(?:search|google|browse|look up)\b.*\b(?:web|internet|online|google)\b|^google\s/i,
-    'I have no internet access, so I cannot look that up. I can answer from what the model already knows, or work with text you paste in.',
+    /\b(?:latest|today's|current|breaking)\s+(?:news|headlines|stock|exchange)\b|\b(?:live|cricket|football)\s+scores?\b/i,
+    'I cannot follow live news, prices or scores. With internet lookups on, I can check facts and the weather.',
   ],
   [
     /^(?:call|phone|ring|dial)\s+(?!me\b|it\b|this\b|a\b|an\b|the\s+(?:api|function|method)\b)[a-z]+(?:\s+[a-z]+)?$/i,
     'I cannot make phone calls. I can remind you: say "remind me to call…" with a time.',
   ],
   [
-    /^(?:order|buy|purchase|pay)\s|^book\s+(?:me\s+)?(?:an?\s+)?(?:flight|hotel|taxi|cab|uber|table|ticket|room)s?\b/i,
+    /^(?:order|purchase|pay)\s|^book\s+(?:me\s+)?(?:an?\s+)?(?:flight|hotel|taxi|cab|uber|table|ticket|room)s?\b/i,
     'I cannot buy, book or pay for things. I can add it to your tasks or remind you about it.',
+  ],
+  [
+    /^(?:turn|switch)\s+(?:on|off)\b|^(?:dim|lock|unlock)\s+(?:my|the)\b|^set\s+(?:my|the)\s+(?:thermostat|ac|air ?con\w*|lights?)\b/i,
+    'I am not connected to any lights, switches or other smart devices yet, so nothing changed.',
   ],
   [
     /^play\s+(?:some\s+|a\s+)?(?:music|song|video|playlist|movie)|^(?:open|launch|start|close)\s+(?:my\s+|the\s+)?(?:browser|chrome|edge|firefox|spotify|youtube|whatsapp|outlook|teams|slack|excel|word|vs ?code|notepad)\b|^(?:shut ?down|restart|lock)\s+(?:my\s+|the\s+)?(?:computer|pc|laptop)\b/i,
@@ -65,7 +72,9 @@ export function normaliseRequest(message: string): string {
     .replace(/\b([ap])\.\s?m\b\.?/gi, '$1m')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^(?:(?:hey|hi|hello|ok|okay)[, ]+)?jarvis\b[\s,.:!-]*/i, '')
+    // Speech recognition also hears "Hey" as "And", "Hay" or "A".
+    .replace(/^(?:(?:hey|hi|hello|ok|okay|and|hay|a|the|they|yeah)[, ]+)?jarvis\b[\s,.:!-]*/i, '')
+    .replace(/[\s,]+jarvis[.!]*$/i, '')
     .replace(/^(?:please\s+|can you\s+|could you\s+|would you\s+|will you\s+|i want you to\s+|i'd like you to\s+)+/i, '')
     .replace(/[\s,]*(?:please|thanks|thank you)?[.!\s]*$/i, '')
     .trim();
@@ -155,6 +164,9 @@ export function detectIntent(message: string, ctx: DateContext): Intent | null {
   const isQuestion = /\?\s*$/.test(message);
   let m: RegExpMatchArray | null;
 
+  const personal = detectPersonalIntent(text, ctx);
+  if (personal) return personal;
+
   // Reminders
   if (/\breminders\b/i.test(text) && ASKING.test(text)) return tool('reminders.list');
   if ((m = text.match(/^(?:set|create|add|make)\s+(?:me\s+)?(?:an?\s+)?(?:new\s+)?reminder\b(.*)$/i))) return reminderFrom(m[1], ctx);
@@ -206,8 +218,8 @@ export function detectIntent(message: string, ctx: DateContext): Intent | null {
 
   // Tasks: creation
   const created =
-    text.match(/^(?:create|add|make|log|new|open)\b((?:\s+(?:an?|new|me|low|medium|high|urgent|critical|top|normal|lead\s?desk)\b|[ -]priority\b)*)\s+(?:task|to-?do)\b(?!s|\s*list)(.*)$/i) ??
-    text.match(/^(?:add|put)\s+()(.+?)\s+(?:to|on)\s+my\s+(?:tasks?|to-?dos?)(?:\s+list)?((?:\s.*)?)$/i);
+    text.match(/^(?:create|add|make|log|new|open)\b((?:\s+(?:an?|new|me|low|medium|high|urgent|critical|top|normal|personal|home|household|work|lead\s?desk)\b|[ -]priority\b)*)\s+(?:task|to-?do)\b(?!s|\s*list)(.*)$/i) ??
+    text.match(/^(?:add|put)\s+()(.+?)\s+(?:to|on)\s+my\s+(?:personal\s+|home\s+|work\s+)?(?:tasks?|to-?dos?)(?:\s+list)?((?:\s.*)?)$/i);
   if (created) {
     const { priority } = extractPriority(created[1] ?? '');
     const draft = taskDraft(`${priority ? `${priority} priority ` : ''}${created[2] ?? ''}${created[3] ?? ''}`, ctx);
@@ -216,6 +228,11 @@ export function detectIntent(message: string, ctx: DateContext): Intent | null {
 
   // Calendar
   if ((m = text.match(/^(?:schedule|book|create|add|set up)\s+(?:an?\s+)?(?:new\s+)?((?:meeting|event|appointment|call)\b.*)$/i))) return eventFrom(m[1].replace(/^event\b/i, ''), ctx);
+  // "I have a dentist appointment tomorrow at 4pm", "schedule dinner with Sara on Friday at 8"
+  if (!isQuestion && (m = text.match(/^(?:schedule|add|i(?:'ve| have)(?: got)?)\s+(?:an?\s+)?(.{3,120})$/i))) {
+    const when = parseNaturalDate(m[1], ctx, 'start');
+    if (when.date && when.hasTime && when.date > ctx.now) return eventFrom(m[1], ctx);
+  }
   if (/\b(?:meetings|calendar|events|agenda|appointments|schedule)\b/i.test(text) && ASKING.test(text) && /\b(?:my|i|today|tomorrow|have|today's|tomorrow's)\b/i.test(text)) {
     const date = parseDay(text, ctx);
     return tool('calendar.list', date ? { date } : {});
@@ -240,5 +257,5 @@ export function detectIntent(message: string, ctx: DateContext): Intent | null {
 
 /** Whether the model should be offered tools for a message the rules did not recognise. */
 export function mightNeedTool(message: string): boolean {
-  return /\b(?:tasks?|to-?dos?|remind|reminders?|remember|memory|meetings?|calendar|appointments?|follow[- ]?ups?|lead\s?desk|deadlines?|overdue|my (?:day|week|schedule|agenda|priorities|work)|book|schedule)\b/i.test(message);
+  return /\b(?:tasks?|to-?dos?|remind|reminders?|remember|memory|routines?|(?:my|our|the)\s+(?:\w+\s+)?lists?|shopping|chores?|timers?|meetings?|calendar|appointments?|follow[- ]?ups?|lead\s?desk|deadlines?|overdue|my (?:day|week|schedule|agenda|priorities|work)|book|schedule)\b/i.test(message);
 }

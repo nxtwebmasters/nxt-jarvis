@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/infrastructure/database/prisma';
 import { localDateString, localHourToDate, safeTimezone } from '../src/common/timezone';
 import { LeadDeskService } from '../src/integrations/leaddesk/leaddesk.service';
+import { PersonalService } from '../src/modules/personal/personal.service';
+import { RoutinesService } from '../src/modules/personal/routines.service';
 import { PlannerService } from '../src/modules/planner/planner.service';
 
 const task = (id: string, extra = {}) =>
@@ -14,6 +16,10 @@ function setup(timezone: string, tasks: any[], events: any[]) {
   vi.spyOn(prisma.userPreference, 'findUnique').mockResolvedValue(null);
   vi.spyOn(prisma.approvalRequest, 'updateMany').mockResolvedValue({ count: 0 });
   vi.spyOn(prisma.approvalRequest, 'create').mockResolvedValue({ id: 'a', status: 'PENDING' } as any);
+  vi.spyOn(PersonalService, 'openTodos').mockResolvedValue([]);
+  vi.spyOn(PersonalService, 'doneSince').mockResolvedValue([]);
+  vi.spyOn(PersonalService, 'eventsBetween').mockResolvedValue([]);
+  vi.spyOn(RoutinesService, 'forDate').mockResolvedValue([]);
   vi.spyOn(LeadDeskService, 'listTasks').mockResolvedValue(tasks);
   vi.spyOn(LeadDeskService, 'listFollowUps').mockResolvedValue([]);
   vi.spyOn(LeadDeskService, 'listCalendarEvents').mockResolvedValue(events);

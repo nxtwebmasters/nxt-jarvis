@@ -26,6 +26,7 @@ import { Page } from '../../shared/page';
         }
       </div>
 
+      @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
       @if (notice()) {
         <div class="notice markdown" [innerHTML]="notice() | markdown"></div>
       }
@@ -45,7 +46,6 @@ import { Page } from '../../shared/page';
             <p class="text-slate-200">{{ b.summary }}</p>
           } @else if (briefingError()) {
             <p class="text-sm text-slate-300">{{ briefingError() }}</p>
-            <a routerLink="/leaddesk" class="btn btn-small">Open LeadDesk settings</a>
           } @else {
             <p class="text-sm text-slate-500">Loading…</p>
           }
@@ -53,11 +53,39 @@ import { Page } from '../../shared/page';
 
         @if (briefing(); as b) {
           <section class="card space-y-2">
-            <h2 class="card-title">Top tasks</h2>
+            <h2 class="card-title">Routines</h2>
+            @for (r of b.routines; track r.id) {
+              <div class="space-y-2 rounded-lg border border-jarvis-border bg-jarvis-bg p-3">
+                <div class="flex justify-between gap-2 text-sm text-white"><span>{{ r.name }}</span><span class="badge" [class.badge-ok]="r.finished">{{ r.finished ? 'Done' : r.time }}</span></div>
+                @for (s of r.steps; track s.id) {
+                  <label class="flex items-center gap-2 text-sm text-slate-200"><input type="checkbox" [checked]="s.done" (change)="update('/personal/routines/' + r.id + '/check', { stepId: s.id, done: !s.done })" /> <span [class.line-through]="s.done">{{ s.title }}</span></label>
+                }
+              </div>
+            } @empty {
+              <p class="empty">No routines today. <a routerLink="/home" class="text-sky-400 underline">Set one up</a></p>
+            }
+          </section>
+          <section class="card space-y-2">
+            <h2 class="card-title">Personal to-dos</h2>
+            @for (t of b.todos; track t.id) {
+              <div class="row">
+                <label class="flex min-w-0 items-center gap-2"><input type="checkbox" (change)="finish(t.id)" /> <span class="truncate">{{ t.title }}</span></label>
+                @if (t.dueAt) { <span class="badge">{{ settings.dateTime(t.dueAt) }}</span> }
+              </div>
+            } @empty {
+              <p class="empty">Nothing to do at home.</p>
+            }
+          </section>
+          <section class="card space-y-2">
+            <h2 class="card-title">Work tasks</h2>
+            @if (!b.workConnected) {
+              <p class="empty">LeadDesk is not connected. <a routerLink="/leaddesk" class="text-sky-400 underline">Connect it</a></p>
+            } @else {
             @for (t of b.topPriorities; track t.id) {
               <div class="row"><span class="min-w-0 truncate">{{ t.title }}</span><span class="badge">{{ t.dueAt ? settings.dateTime(t.dueAt) : t.priority }}</span></div>
             } @empty {
-              <p class="empty">No open tasks.</p>
+              <p class="empty">No open tasks to show.</p>
+            }
             }
           </section>
           <section class="card space-y-2">
@@ -100,7 +128,7 @@ export class DashboardComponent extends Page implements OnInit {
   private readonly chat = inject(ChatService);
   private readonly router = inject(Router);
 
-  readonly quick = ['Plan my day', 'What are my outstanding tasks?', "What's on my calendar today?", 'What are my reminders?'];
+  readonly quick = ['Plan my day', 'Plan my evening', "What's on my shopping list?", "What's on my calendar today?", 'What are my reminders?'];
   readonly briefing = signal<any>(null);
   readonly briefingError = signal<string | null>(null);
   readonly reminders = signal<any[]>([]);
@@ -114,13 +142,27 @@ export class DashboardComponent extends Page implements OnInit {
   });
 
   ngOnInit(): void {
-    this.api.get('/planner/morning-briefing').then((b) => this.briefing.set(b), (e) => this.briefingError.set(e.message));
+    void this.loadBriefing();
     this.api
       .get('/scheduler')
       .then(({ jobs }) => this.reminders.set(jobs.filter((j: any) => j.jobType === 'REMINDER' && j.isActive).slice(0, 5)))
       .catch(() => undefined);
     this.approvals.refresh().catch(() => undefined);
     void this.loadHealth();
+  }
+
+  private async loadBriefing(): Promise<void> {
+    await this.api.get('/planner/morning-briefing').then((b) => this.briefing.set(b), (e) => this.briefingError.set(e.message));
+  }
+
+  async update(path: string, body: unknown): Promise<void> {
+    await this.run(() => this.api.post(path, body));
+    await this.loadBriefing();
+  }
+
+  async finish(id: string): Promise<void> {
+    await this.run(() => this.api.patch(`/personal/items/${id}`, { isDone: true }));
+    await this.loadBriefing();
   }
 
   async loadHealth(): Promise<void> {

@@ -79,7 +79,7 @@ export class OpenJarvisProvider implements AIProvider {
           temperature: request.temperature ?? 0.7,
           num_ctx: request.numCtx,
           tools: request.tools,
-          keep_alive: request.keepAlive ?? '5m',
+          keep_alive: request.keepAlive ?? '30m',
         }),
         signal: controller.signal,
       });

@@ -11,7 +11,8 @@
 - **JARVIS = Central Intelligence:** Reasoning, conversation management, personal contextual memory, planning, multi-agent orchestration, tool routing, automation, and proactive notifications.
 - **LEADDESK = System of Record:** Authoritative owner of tasks, subtasks, workspaces, follow-ups, reminders, meetings, decisions, notes, calendar events, and productivity metrics.
 - **Zero Duplication:** Jarvis never maintains a competing operational database of LeadDesk records. It may hold lightweight `operational_references` (IDs + metadata) and short-lived caches, while all mutations and authoritative reads go through the LeadDesk connector.
-- **Local-First, Zero Mandatory Paid AI:** All inference runs locally via **Stanford OpenJarvis + Ollama**. Cloud LLM providers are disabled by default.
+- **Personal life = Jarvis:** Routines, personal to-dos, lists and personal events live in Jarvis (`modules/personal/`) and are never written to LeadDesk.
+- **Local-First, Zero Mandatory Paid AI:** All inference runs locally via **Stanford OpenJarvis + Ollama**. Cloud LLM providers are optional: nothing is sent to one until the user connects it with their own key (ADR-005).
 
 ---
 
@@ -76,7 +77,7 @@ nxt-jarvis/
 ├── jarvis-frontend/        # Angular 20+ + Tailwind CSS (dark-first UI)
 ├── jarvis-backend/         # Node.js + Express + TypeScript + Prisma (modular monolith)
 ├── jarvis-ai/              # Python FastAPI service integrating Stanford OpenJarvis + Ollama
-└── jarvis-voice/           # Python voice service (openWakeWord + faster-whisper + Piper TTS)
+└── jarvis-voice/           # Python voice service (openWakeWord + faster-whisper + Kokoro and Piper TTS)
 ```
 
 ---
@@ -142,17 +143,21 @@ Inspected `lead-desk/leaddesk-backend` and `lead-desk/leaddesk-frontend`:
 - LeadDesk credentials (`ldext_*` token or user JWT) are stored encrypted in `jarvis-backend` and never exposed to `jarvis-frontend` or LLM prompts.
 - All LLM tool calls are validated server-side with Zod schemas against the Tool Registry before execution.
 - Destructive or external-side-effect actions (sending emails, modifying calendar commitments, running approved scripts, deleting records) require explicit human approval via `approval_requests`.
+- Only two modules reach the internet for the user. `modules/web/` does so while lookups are on, and only to Wikipedia and Open-Meteo; text that refers to the user is not sent. `modules/models/cloud/` contacts only AI services the user connected.
+- AI service keys are encrypted per user in `system_settings`, never returned by the API and never logged. A saved key is not sent to a changed address, and redirects are refused.
 - No unrestricted shell access is ever exposed to an LLM.
 
 ---
 
 ## 8. Request Flow in `jarvis-backend`
 
-1. `assistant/intent.ts` recognises clear commands by rules and works out dates in the user's timezone. Requests Jarvis cannot carry out get a fixed, honest answer.
-2. Other messages that mention tasks, reminders or the calendar are offered to the model with the tool list.
-3. `tools/tool-registry.service.ts` validates arguments with Zod. Calendar writes, and any write the model chose, become an `approval_requests` row instead of running.
-4. `approvals/` runs an approved action exactly once. Requests expire after 24 hours.
-5. Anything else is a streamed model reply, given relevant memories.
+1. `assistant/intent.ts` and `assistant/personal.intent.ts` recognise clear commands by rules and works out dates in the user's timezone. Requests Jarvis cannot carry out get a fixed, honest answer.
+2. The engine sends tasks and events to LeadDesk or to `modules/personal/`: personal if the user says so, if a personal item matches, or if LeadDesk is not connected.
+3. Factual questions and corrections are checked online when allowed, and answered only from the extracts found. Otherwise the reply says it may be out of date.
+4. Other short messages that mention tasks, lists, reminders or the calendar are offered to the model with the few tools that match.
+5. `tools/tool-registry.service.ts` validates arguments with Zod. Calendar writes, and any write the model chose, become an `approval_requests` row instead of running.
+6. `approvals/` runs an approved action exactly once. Requests expire after 24 hours.
+7. Anything else is a streamed model reply, given relevant memories. If the model claims to have saved or scheduled something, a correction is added.
 
 Voice audio reaches `jarvis-voice` only through the signed-in backend (`/api/v1/assistant/voice/*` and the `/ws/wake` WebSocket).
 `scheduler/` checks for due jobs every 15 seconds; the UI polls for notifications.

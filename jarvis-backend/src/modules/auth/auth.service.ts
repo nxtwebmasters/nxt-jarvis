@@ -16,7 +16,11 @@ function signAccessToken(userId: string, email: string): string {
 }
 
 function signRefreshToken(userId: string, email: string): string {
-  const options: SignOptions = { expiresIn: env.JWT_REFRESH_EXPIRY as SignOptions['expiresIn'] };
+  const options: SignOptions = {
+    expiresIn: env.JWT_REFRESH_EXPIRY as SignOptions['expiresIn'],
+    // Makes tokens issued in the same second different.
+    jwtid: crypto.randomUUID(),
+  };
   return jwt.sign({ userId, email }, env.JWT_REFRESH_SECRET, options);
 }
 

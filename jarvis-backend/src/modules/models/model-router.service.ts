@@ -30,6 +30,9 @@ const DEFAULT_ROUTING: RoutingConfig = {
   },
 };
 
+/** Embedding models cannot chat, so they are never picked as a fallback. */
+const canChat = (model: string) => !/embed|bge|minilm/i.test(model);
+
 export class ModelRouterService {
   private config: RoutingConfig = structuredClone(DEFAULT_ROUTING);
 
@@ -68,7 +71,8 @@ export class ModelRouterService {
       return { model: lightweight, profile: 'lightweight', fallbackUsed: true };
     }
 
-    return { model: installedModels[0], profile, fallbackUsed: true };
+    const firstChatModel = installedModels.find(canChat);
+    return { model: firstChatModel ?? preferred, profile, fallbackUsed: Boolean(firstChatModel) };
   }
 }
 

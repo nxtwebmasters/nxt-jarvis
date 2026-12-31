@@ -1,78 +1,40 @@
 import { Component, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
+import { errorText } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule],
   template: `
-    <div class="max-w-md mx-auto mt-10 p-6 rounded-xl bg-jarvis-card border border-jarvis-border space-y-5">
+    <div class="card mx-auto mt-10 max-w-md space-y-5">
       <div>
-        <h1 class="text-xl font-semibold text-white">
-          {{ isRegisterMode() ? 'Create Jarvis Account' : 'Sign in to Jarvis' }}
-        </h1>
-        <p class="text-xs text-slate-400 mt-1">Local-first authentication</p>
+        <h1 class="text-xl font-semibold text-white">{{ registering() ? 'Create your Jarvis account' : 'Sign in to Jarvis' }}</h1>
+        <p class="page-note">Your account is stored only on this computer.</p>
       </div>
-
       @if (error()) {
-        <div class="p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs">
-          {{ error() }}
-        </div>
+        <div class="alert" role="alert">{{ error() }}</div>
       }
-
       <form (ngSubmit)="submit()" class="space-y-4">
-        @if (isRegisterMode()) {
-          <div>
-            <label class="block text-xs text-slate-400 mb-1">Display Name</label>
-            <input
-              [(ngModel)]="displayName"
-              name="displayName"
-              required
-              class="w-full px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white focus:outline-none focus:border-sky-400"
-            />
-          </div>
+        @if (registering()) {
+          <label class="block"><span class="label">Your name</span>
+            <input class="input" name="name" autocomplete="name" [(ngModel)]="displayName" required /></label>
         }
-
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Email</label>
-          <input
-            [(ngModel)]="email"
-            name="email"
-            type="email"
-            required
-            class="w-full px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white focus:outline-none focus:border-sky-400"
-          />
-        </div>
-
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Password</label>
-          <input
-            [(ngModel)]="password"
-            name="password"
-            type="password"
-            required
-            class="w-full px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white focus:outline-none focus:border-sky-400"
-          />
-        </div>
-
-        <button
-          type="submit"
-          [disabled]="submitting()"
-          class="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
-        >
-          {{ submitting() ? 'Please wait...' : isRegisterMode() ? 'Create Account' : 'Sign In' }}
+        <label class="block"><span class="label">Email</span>
+          <input class="input" name="email" type="email" autocomplete="email" [(ngModel)]="email" required /></label>
+        <label class="block"><span class="label">Password{{ registering() ? ' (at least 8 characters)' : '' }}</span>
+          <input class="input" name="password" type="password" [attr.autocomplete]="registering() ? 'new-password' : 'current-password'" [(ngModel)]="password" required /></label>
+        <button class="btn btn-primary w-full" [disabled]="busy() || !email || !password || (registering() && !displayName.trim())">
+          {{ busy() ? 'Please wait…' : registering() ? 'Create account' : 'Sign in' }}
         </button>
       </form>
-
-      <button
-        type="button"
-        (click)="isRegisterMode.set(!isRegisterMode())"
-        class="text-xs text-sky-400 hover:underline"
-      >
-        {{ isRegisterMode() ? 'Already have an account? Sign in' : 'Need an account? Register' }}
+      @if (registering()) {
+        <p class="text-xs text-slate-400">Keep this password safe: it cannot be reset by email.</p>
+      }
+      <button class="text-sm text-sky-400 hover:underline" (click)="registering.set(!registering())">
+        {{ registering() ? 'Already have an account? Sign in' : 'New here? Create an account' }}
       </button>
     </div>
   `,
@@ -80,30 +42,26 @@ import { AuthService } from '../../core/services/auth.service';
 export class LoginComponent {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   email = '';
   password = '';
   displayName = '';
-  readonly isRegisterMode = signal(false);
-  readonly submitting = signal(false);
+  readonly registering = signal(false);
+  readonly busy = signal(false);
   readonly error = signal<string | null>(null);
 
-  submit(): void {
-    this.submitting.set(true);
+  async submit(): Promise<void> {
+    this.busy.set(true);
     this.error.set(null);
-    const req$ = this.isRegisterMode()
-      ? this.auth.register(this.email, this.password, this.displayName)
-      : this.auth.login(this.email, this.password);
-
-    req$.subscribe({
-      next: () => {
-        this.submitting.set(false);
-        this.router.navigate(['/dashboard']);
-      },
-      error: (err) => {
-        this.submitting.set(false);
-        this.error.set(err?.error?.error?.message || 'Authentication failed.');
-      },
-    });
+    try {
+      if (this.registering()) await this.auth.register(this.email, this.password, this.displayName.trim());
+      else await this.auth.login(this.email, this.password);
+      await this.router.navigateByUrl(this.route.snapshot.queryParamMap.get('returnUrl') ?? '/dashboard');
+    } catch (err) {
+      this.error.set(errorText(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 }

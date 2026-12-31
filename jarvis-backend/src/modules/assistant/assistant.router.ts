@@ -1,8 +1,33 @@
-import { Router, Request, Response, NextFunction } from 'express';
+import express, { Router } from 'express';
+import { z } from 'zod';
 import { authenticateJwt } from '../../common/middleware/auth.middleware';
-import { AssistantController } from './assistant.controller';
+import { parseBody, route } from '../../common/async-route';
+import { AppError } from '../../common/errors/app-error';
 import { env } from '../../config/env';
-import { sendError, sendSuccess } from '../../common/response';
+import { AssistantController } from './assistant.controller';
+
+const synthesizeSchema = z.object({
+  text: z.string().trim().min(1).max(4000),
+  speed: z.number().min(0.5).max(2).default(1),
+});
+
+async function callVoice(path: string, init: RequestInit): Promise<globalThis.Response> {
+  let res: globalThis.Response;
+  try {
+    res = await fetch(`${env.JARVIS_VOICE_URL}${path}`, { ...init, signal: AbortSignal.timeout(120_000) });
+  } catch {
+    throw new AppError('VOICE_UNAVAILABLE', 'The voice service is not responding.', 503);
+  }
+  if (!res.ok) {
+    const detail = ((await res.json().catch(() => null)) as any)?.detail;
+    throw new AppError(
+      'VOICE_ERROR',
+      typeof detail === 'string' ? detail : 'The voice service could not process that.',
+      res.status >= 500 ? 503 : 422
+    );
+  }
+  return res;
+}
 
 export const assistantRouter = Router();
 
@@ -11,34 +36,33 @@ assistantRouter.use(authenticateJwt);
 assistantRouter.post('/chat', AssistantController.chat);
 assistantRouter.post('/chat/:streamId/stop', AssistantController.stop);
 
-assistantRouter.get('/voice/status', async (_req: Request, res: Response) => {
-  try {
-    const r = await fetch(`${env.JARVIS_VOICE_URL}/health`);
-    const json = await r.json();
-    return sendSuccess(res, json);
-  } catch (err: any) {
-    return sendSuccess(res, { status: 'down', error: err?.message ?? 'Voice service unreachable' });
-  }
-});
+assistantRouter.get(
+  '/voice/status',
+  route(() => callVoice('/health', {}).then((r) => r.json()).catch(() => ({ status: 'down' })))
+);
 
-assistantRouter.post('/voice/synthesize', async (req: Request, res: Response, next: NextFunction) => {
+assistantRouter.post(
+  '/voice/transcribe',
+  express.raw({ type: ['audio/*', 'video/webm'], limit: '20mb' }),
+  route(async (req) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('VALIDATION_ERROR', 'No audio received.', 400);
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(req.body)]), 'speech');
+    return (await callVoice('/v1/voice/transcribe', { method: 'POST', body: form })).json();
+  })
+);
+
+assistantRouter.post('/voice/synthesize', async (req, res, next) => {
   try {
-    const text = req.body?.text;
-    if (!text || typeof text !== 'string') {
-      return sendError(res, 'VALIDATION_ERROR', 'text is required.', 400);
-    }
-    const r = await fetch(`${env.JARVIS_VOICE_URL}/v1/voice/synthesize`, {
+    const body = JSON.stringify(parseBody(synthesizeSchema, req.body));
+    const audio = await callVoice('/v1/voice/synthesize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body,
     });
-    if (!r.ok) {
-      return sendError(res, 'VOICE_UNAVAILABLE', await r.text(), 503);
-    }
-    const buf = Buffer.from(await r.arrayBuffer());
     res.setHeader('Content-Type', 'audio/wav');
-    return res.send(buf);
+    res.send(Buffer.from(await audio.arrayBuffer()));
   } catch (err) {
-    return next(err);
+    next(err);
   }
 });

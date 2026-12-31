@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import { authenticateJwt } from '../../common/middleware/auth.middleware';
 import { ModelsController } from './models.controller';
 
 export const modelsRouter = Router();
+
+modelsRouter.use(authenticateJwt);
 
 modelsRouter.get('/', ModelsController.list);
 modelsRouter.get('/recommendations', ModelsController.recommendations);

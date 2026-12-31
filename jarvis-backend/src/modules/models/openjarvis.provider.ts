@@ -65,7 +65,7 @@ export class OpenJarvisProvider implements AIProvider {
 
   async *generate(request: AIRequest): AsyncIterable<AIResponseChunk> {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
+    const timeout = setTimeout(() => controller.abort(), 300_000);
     const onExternalAbort = () => controller.abort();
     request.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
@@ -105,6 +105,7 @@ export class OpenJarvisProvider implements AIProvider {
           const trimmed = line.trim();
           if (!trimmed) continue;
           const parsed = JSON.parse(trimmed) as any;
+          if (parsed.error) throw new AppError('AI_INFERENCE_ERROR', parsed.error, 503);
           const toolCalls: AIToolCall[] | undefined = parsed?.message?.tool_calls?.map((tc: any) => ({
             id: tc.id,
             name: tc.function?.name ?? tc.name,
@@ -145,6 +146,7 @@ export class OpenJarvisProvider implements AIProvider {
       messages: request.messages,
       model: request.model,
       tools: request.tools,
+      temperature: request.temperature,
       signal: request.signal,
     })) {
       content += chunk.content;

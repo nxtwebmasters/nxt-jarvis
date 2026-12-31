@@ -8,7 +8,7 @@ Node.js and Python are **not** needed on the host.
 | Requirement | Notes |
 |---|---|
 | 16 GB RAM | CPU-only works. Close other heavy apps and unused containers. |
-| 15 GB+ free disk | Docker images plus models. |
+| 20 GB+ free disk | Docker images plus models. |
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | WSL2 backend enabled. |
 | [Ollama for Windows](https://ollama.com/download/windows) | Must be running (tray icon). |
 | LeadDesk | Optional for Chat and Memory. **Required for Planner and Tasks.** |
@@ -39,8 +39,8 @@ Optional, ~4.7 GB, slower but stronger answers for planning and research agents:
 ollama pull qwen2.5:7b-instruct-q4_K_M
 ```
 
-Do not skip `qwen2.5:1.5b`, even if you have other models. Without it Jarvis falls back to the first
-model Ollama lists, which can be the embedding model, and chat then fails.
+Do not skip `qwen2.5:1.5b`, even if you have other models. It is the default chat
+model, and others may be much slower.
 
 ## 3. Configure `.env`
 
@@ -104,23 +104,20 @@ The first build downloads several GB. Then check health:
 
 ## 6. First use
 
-1. Open http://localhost:4300/login, click **Need an account? Register**, and create an account
+1. Open http://localhost:4300/login, click **New here? Create an account**, and create one
    (password of 8+ characters). It is stored only in your local database.
-2. Open **Chat with Jarvis** and send a message. The first reply is slower while the model loads.
+2. Open **Chat** and send a message. The first reply is slower while the model loads.
 3. Open **Memory**, add a fact, and search for it in different words.
 
-Sign-in lasts 15 minutes and the UI does not renew it. If pages start failing, sign in again.
+Sign-in renews itself for 30 days.
 
 ## 7. Connect LeadDesk
 
 1. In LeadDesk, open http://localhost:4200/settings/extensions and click **Generate Extension Token**.
    Copy the `ldext_...` token and the Organization ID. Generating a new token replaces the previous one,
    so anything already using it (such as the browser extension) needs the new token.
-2. In Jarvis, open http://localhost:4300/leaddesk and enter:
-   - API URL: `http://host.docker.internal:4000/api/v1` (**replace** the pre-filled `localhost` address)
-   - The extension token
-   - The Organization ID
-3. Click **Save & Verify**, then open **Planner**.
+2. In Jarvis, open http://localhost:4300/leaddesk, paste the token and click **Connect**. The address from `.env` is
+   used unless you enter another under **Advanced**, where you can also set the Organization ID.
 
 ## 8. Daily use
 
@@ -138,20 +135,17 @@ docker compose up -d                    # apply .env changes
 
 | Symptom | Fix |
 |---|---|
-| Chat shows `terminated` or an AI error | Model missing: run `ollama list`, then repeat step 2. |
-| `ollama` is `down` in health | Start Ollama from the Start menu. |
+| Chat shows an AI error | Check that Ollama is running, then run `ollama list` and repeat step 2 if a model is missing. |
+| `ollama` is `down` in health | Start Ollama from the Start menu; the first start can take a minute. Otherwise run `ollama serve`. |
 | `leadDesk` is `down` | Start LeadDesk and check `LEADDESK_API_URL` (step 3), then run `docker compose up -d`. |
 | LeadDesk reachable but not authenticated | Save the token again (step 7). |
 | Memory search only matches exact words | `nomic-embed-text` missing. Pull it, then re-add memories created before that. |
-| Requests fail after about 15 minutes | Sign in again. |
 | Replies are very slow | Use `qwen2.5:1.5b`; stop unused containers. |
 
 ## 10. Known limitations
 
-- **Voice page:** records audio but does not send it for transcription. The voice service itself can transcribe
-  through `POST http://localhost:8200/v1/voice/transcribe`; the first call downloads the Whisper model.
-- **Text-to-speech:** no Piper voice file is included, so synthesis returns 503.
-- **AI Agents:** agents reply with text but are not given their tools, so they cannot read LeadDesk or memory.
-  Use the LeadDesk, Planner and Memory pages for real data.
+See [Implementation Status](../../IMPLEMENTATION_STATUS.md#not-implemented) for the full list.
+
+- **Voice:** English only by default, and needs Chrome or Edge at http://localhost:4300. The speech models are included in the image.
 - **OpenJarvis SDK:** not installed; the AI service calls Ollama directly.
-- **Internet:** needed for installation, image builds and model downloads. Chat and memory then run locally.
+- **Internet:** needed for installation, image builds and model downloads only.

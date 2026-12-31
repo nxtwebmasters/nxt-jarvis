@@ -16,6 +16,8 @@ import { agentsRouter } from './modules/orchestration/agents.router';
 import { automationRouter } from './modules/automation/automation.router';
 import { notificationsRouter } from './modules/notifications/notifications.router';
 import { schedulerRouter } from './modules/scheduler/scheduler.router';
+import { usersRouter } from './modules/users/users.router';
+import { approvalsRouter } from './modules/approvals/approvals.router';
 
 export function createApp(): Application {
   const app = express();
@@ -44,6 +46,8 @@ export function createApp(): Application {
   app.use('/api/v1/automation', automationRouter);
   app.use('/api/v1/notifications', notificationsRouter);
   app.use('/api/v1/scheduler', schedulerRouter);
+  app.use('/api/v1/users', usersRouter);
+  app.use('/api/v1/approvals', approvalsRouter);
 
   // 404 Handler
   app.use((req: Request, res: Response) => {

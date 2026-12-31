@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jarvis_dev_password_change_me}
       POSTGRES_DB: ${POSTGRES_DB:-jarvis_db}
     ports:
-      - "5433:5432"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:5433:5432"
     volumes:
       - jarvis_pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -23,7 +23,7 @@ services:
     container_name: jarvis-redis
     restart: unless-stopped
     ports:
-      - "6380:6379"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:6380:6379"
     volumes:
       - jarvis_redisdata:/data
     healthcheck:
@@ -44,7 +44,7 @@ services:
       OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:1.5b}
       OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
     ports:
-      - "8100:8100"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:8100:8100"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -74,12 +74,14 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-jarvis_dev_refresh_secret_change_in_production_32chars}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-jarvis_dev_32byte_encryption_key_00}
       JARVIS_AI_URL: http://jarvis-ai:8100
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:1.5b}
+      OLLAMA_REASONING_MODEL: ${OLLAMA_REASONING_MODEL:-qwen2.5:7b-instruct-q4_K_M}
       JARVIS_VOICE_URL: http://jarvis-voice:8200
       LEADDESK_API_URL: ${LEADDESK_API_URL:-http://host.docker.internal:4000/api/v1}
       LEADDESK_EXTENSION_TOKEN: ${LEADDESK_EXTENSION_TOKEN:-}
       LEADDESK_ORG_ID: ${LEADDESK_ORG_ID:-}
     ports:
-      - "4100:4100"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:4100:4100"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -87,14 +89,15 @@ services:
     build:
       context: ./jarvis-voice
       dockerfile: Dockerfile
+      args:
+        WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+        PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
     container_name: jarvis-voice
     restart: unless-stopped
     environment:
-      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
-      PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
-      WAKE_PHRASE: ${WAKE_PHRASE:-Hey Jarvis}
+      WAKE_THRESHOLD: ${WAKE_THRESHOLD:-0.5}
     ports:
-      - "8200:8200"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:8200:8200"
 
   jarvis-frontend:
     build:
@@ -105,7 +108,7 @@ services:
     depends_on:
       - jarvis-backend
     ports:
-      - "4300:80"
+      - "${JARVIS_BIND_ADDRESS:-127.0.0.1}:4300:80"
 
 volumes:
   jarvis_pgdata:

@@ -38,7 +38,9 @@ export interface LeadDeskCalendarEvent {
   id: string;
   title: string;
   description?: string | null;
-  eventType: 'MEETING' | 'PERSONAL' | 'TASK' | 'REMINDER' | 'OTHER';
+  eventType?: 'MEETING' | 'PERSONAL' | 'TASK' | 'REMINDER' | 'OTHER';
+  /** Set on listed events, where task deadlines and follow-ups are included. */
+  type?: 'MEETING' | 'TASK' | 'FOLLOW_UP' | 'PERSONAL';
   startAt: string;
   endAt?: string | null;
   allDay: boolean;

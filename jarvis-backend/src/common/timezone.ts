@@ -39,8 +39,44 @@ function offsetMs(date: Date, timezone: string): number {
 
 /** Instant at which the given timezone's clock shows `hour`:00 on `dateStr` (YYYY-MM-DD). */
 export function localHourToDate(dateStr: string, hour: number, timezone: string): Date {
-  const wall = new Date(`${dateStr}T${String(hour).padStart(2, '0')}:00:00Z`).getTime();
-  // Second pass corrects the offset when the first guess lands across a DST change.
-  const guess = wall - offsetMs(new Date(wall), timezone);
-  return new Date(wall - offsetMs(new Date(guess), timezone));
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return wallClockToDate({ year, month, day, hour, minute: 0 }, timezone);
+}
+
+/** Instant at which the given timezone's clock shows this wall-clock time. Months are 1-based. */
+export function wallClockToDate(
+  wall: { year: number; month: number; day: number; hour: number; minute: number },
+  timezone: string
+): Date {
+  const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
+  const guess = asUtc - offsetMs(new Date(asUtc), timezone);
+  return new Date(asUtc - offsetMs(new Date(guess), timezone));
+}
+
+/** A Date whose UTC fields equal the wall clock in the given timezone. For calendar maths only. */
+export function toWallClockUtc(date: Date, timezone: string): Date {
+  return new Date(date.getTime() + offsetMs(date, timezone));
+}
+
+export function addDays(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function formatDateTime(value: Date | string, timezone: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+export function formatTime(value: Date | string, timezone: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' }).format(
+    new Date(value)
+  );
 }

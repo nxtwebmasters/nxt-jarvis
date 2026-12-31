@@ -1,131 +1,101 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { environment } from '../../../environments/environment';
+import { ApprovalsService } from '../../core/services/approvals.service';
+import { SettingsService } from '../../core/services/settings.service';
+import { ApprovalCardComponent } from '../../shared/approval-card.component';
+import { MarkdownPipe } from '../../shared/markdown.pipe';
+import { Page } from '../../shared/page';
 
 @Component({
   selector: 'app-agents',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, MarkdownPipe, ApprovalCardComponent],
   template: `
-    <div class="max-w-6xl mx-auto space-y-6">
+    <div class="page">
       <div>
-        <h1 class="text-2xl font-semibold text-white">AI Agents &amp; Tool Registry</h1>
-        <p class="text-sm text-slate-400 mt-1">
-          Central orchestrator with 10 specialized agents, loop guards, and approval checkpoints
-        </p>
+        <h1 class="page-title">Agents</h1>
+        <p class="page-note">Specialists for one-off jobs. Each can use only the tools listed. For everyday use, Chat is enough.</p>
       </div>
+      @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
+      @if (notice()) { <div class="notice markdown" [innerHTML]="notice() | markdown"></div> }
 
-      <form (ngSubmit)="runAgent()" class="p-4 rounded-xl bg-jarvis-card border border-jarvis-border flex flex-col sm:flex-row gap-3">
-        <select
-          [(ngModel)]="selectedAgent"
-          name="agent"
-          class="px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-        >
-          <option value="">Auto-route</option>
-          @for (a of agents(); track a.name) {
-            <option [value]="a.name">{{ a.title }}</option>
-          }
-        </select>
-        <input
-          [(ngModel)]="instruction"
-          name="instruction"
-          placeholder="Give an instruction to the orchestrator..."
-          required
-          class="flex-1 px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-        />
-        <button
-          type="submit"
-          [disabled]="running()"
-          class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm disabled:opacity-50"
-        >
-          {{ running() ? 'Running...' : 'Execute' }}
-        </button>
+      <form class="card space-y-3" (ngSubmit)="execute()">
+        <label class="block"><span class="label">Agent</span>
+          <select class="input" name="agent" [(ngModel)]="agentName">
+            <option value="">Choose for me</option>
+            @for (a of agents(); track a.name) { <option [value]="a.name">{{ a.title }}</option> }
+          </select>
+        </label>
+        <label class="block"><span class="label">What should it do?</span>
+          <textarea class="input" rows="4" name="instruction" [(ngModel)]="instruction"></textarea></label>
+        <button class="btn btn-primary" [disabled]="busy() || !instruction.trim()">{{ busy() ? 'Working… this can take a minute' : 'Run' }}</button>
       </form>
 
-      @if (error()) {
-        <div class="p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs">{{ error() }}</div>
-      }
-
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        @for (a of agents(); track a.name) {
-          <div class="p-4 rounded-xl bg-jarvis-card border border-jarvis-border space-y-2">
-            <div class="text-sm font-semibold text-white">{{ a.title }}</div>
-            <p class="text-xs text-slate-400">{{ a.description }}</p>
-            <div class="text-xs text-sky-300">Profile: {{ a.operationType }}</div>
-          </div>
-        }
-      </div>
-
-      <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-3">
-        <h2 class="text-sm font-semibold text-white">Recent Executions</h2>
-        @for (ex of executions(); track ex.id) {
-          <div class="p-3 rounded-lg bg-jarvis-bg border border-jarvis-border text-xs space-y-1">
-            <div class="flex justify-between">
-              <span class="text-white font-medium">{{ ex.agentName }}</span>
-              <span class="text-sky-300">{{ ex.status }}</span>
-            </div>
-            @if (ex.output?.content) {
-              <p class="text-slate-300 whitespace-pre-wrap">{{ ex.output.content }}</p>
-            }
-          </div>
+      <section class="card space-y-3">
+        <h2 class="card-title">Recent runs</h2>
+        @for (x of executions(); track x.id) {
+          <details class="rounded-lg border border-jarvis-border bg-jarvis-bg p-3 text-sm" [open]="$first">
+            <summary class="cursor-pointer text-slate-200">
+              {{ x.input.instruction }}
+              <span class="ml-2 text-xs text-slate-500">{{ title(x.agentName) }}, {{ settings.dateTime(x.startedAt) }}</span>
+            </summary>
+            @if (x.error) { <p class="mt-2 text-rose-300">{{ x.error }}</p> }
+            @if (x.output?.content; as content) { <div class="markdown mt-2 text-slate-200" [innerHTML]="content | markdown"></div> }
+            @if (pending(x); as approval) { <app-approval class="mt-3 block" [approval]="approval" (resolved)="notice.set($event)" /> }
+          </details>
         } @empty {
-          <div class="text-xs text-slate-400">No agent executions recorded yet.</div>
+          <p class="empty">No runs yet.</p>
         }
-      </div>
+      </section>
+
+      <section class="grid gap-3 md:grid-cols-2">
+        @for (a of agents(); track a.name) {
+          <div class="card">
+            <h2 class="card-title">{{ a.title }}</h2>
+            <p class="mt-1 text-sm text-slate-300">{{ a.description }}</p>
+            <p class="mt-2 break-words text-xs text-slate-500">Tools: {{ a.allowedTools.join(', ') }}</p>
+          </div>
+        }
+      </section>
     </div>
   `,
 })
-export class AgentsComponent implements OnInit {
-  private readonly http = inject(HttpClient);
+export class AgentsComponent extends Page implements OnInit {
+  readonly settings = inject(SettingsService);
+  private readonly approvals = inject(ApprovalsService);
   readonly agents = signal<any[]>([]);
   readonly executions = signal<any[]>([]);
-  readonly running = signal(false);
-  readonly error = signal<string | null>(null);
-
-  selectedAgent = '';
+  agentName = '';
   instruction = '';
 
-  private headers(): HttpHeaders {
-    return new HttpHeaders({ Authorization: `Bearer ${localStorage.getItem('jarvis_access_token') || ''}` });
-  }
-
   ngOnInit(): void {
-    this.http.get<any>(`${environment.apiBaseUrl}/agents`, { headers: this.headers() }).subscribe({
-      next: (res) => this.agents.set(res.data.agents || []),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Sign in to inspect agents.'),
-    });
-    this.loadExecutions();
-  }
-
-  loadExecutions(): void {
-    this.http.get<any>(`${environment.apiBaseUrl}/agents/executions`, { headers: this.headers() }).subscribe({
-      next: (res) => this.executions.set(res.data.executions || []),
-      error: () => {},
+    void this.run(async () => {
+      this.agents.set((await this.api.get('/agents')).agents);
+      await this.loadRuns();
     });
   }
 
-  runAgent(): void {
-    if (!this.instruction.trim()) return;
-    this.running.set(true);
-    this.error.set(null);
-    this.http
-      .post<any>(
-        `${environment.apiBaseUrl}/agents/execute`,
-        { instruction: this.instruction, agentName: this.selectedAgent || undefined },
-        { headers: this.headers() }
-      )
-      .subscribe({
-        next: () => {
-          this.running.set(false);
-          this.instruction = '';
-          this.loadExecutions();
-        },
-        error: (err) => {
-          this.running.set(false);
-          this.error.set(err?.error?.error?.message || 'Agent execution failed.');
-        },
-      });
+  private async loadRuns(): Promise<void> {
+    const [{ executions }] = await Promise.all([this.api.get('/agents/executions'), this.approvals.refresh()]);
+    this.executions.set(executions);
+  }
+
+  async execute(): Promise<void> {
+    const ok = await this.run(() =>
+      this.api.post('/agents/execute', {
+        instruction: this.instruction.trim(),
+        ...(this.agentName ? { agentName: this.agentName } : {}),
+      })
+    );
+    if (ok) this.instruction = '';
+    await this.loadRuns().catch(() => undefined);
+  }
+
+  title(name: string): string {
+    return this.agents().find((a) => a.name === name)?.title ?? name;
+  }
+
+  pending(execution: any) {
+    return this.approvals.pending().find((a) => a.id === execution.output?.approval?.id);
   }
 }

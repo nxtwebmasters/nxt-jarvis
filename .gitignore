@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Build outputs
+dist/
+build/
+.angular/
+out-tsc/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db
+
+# Model weights & local data
+models/
+*.gguf
+*.bin
+*.onnx
+pgdata/
+redisdata/

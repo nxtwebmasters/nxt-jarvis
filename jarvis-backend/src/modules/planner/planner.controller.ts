@@ -1,0 +1,68 @@
+import { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { PlannerService } from './planner.service';
+import { sendError, sendSuccess } from '../../common/response';
+
+const proposeSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export class PlannerController {
+  static async morningBriefing(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await PlannerService.getMorningBriefing(req.user!.userId);
+      return sendSuccess(res, data);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  static async proposeSchedule(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsed = proposeSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return sendError(res, 'VALIDATION_ERROR', 'Date must be YYYY-MM-DD.', 400);
+      }
+      const proposal = await PlannerService.proposeDailySchedule(req.user!.userId, parsed.data.date);
+      return sendSuccess(res, proposal, 201);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  static async approveSchedule(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await PlannerService.resolveScheduleApproval(req.user!.userId, req.params.id, true);
+      return sendSuccess(res, result);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  static async rejectSchedule(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await PlannerService.resolveScheduleApproval(req.user!.userId, req.params.id, false);
+      return sendSuccess(res, result);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  static async eveningReview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await PlannerService.getEveningReview(req.user!.userId);
+      return sendSuccess(res, data);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  static async weeklyReview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await PlannerService.getWeeklyReview(req.user!.userId);
+      return sendSuccess(res, data);
+    } catch (err) {
+      return next(err);
+    }
+  }
+}

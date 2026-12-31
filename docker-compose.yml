@@ -1,0 +1,112 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: jarvis-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jarvis_dev_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis_db}
+    ports:
+      - "5433:5432"
+    volumes:
+      - jarvis_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jarvis} -d ${POSTGRES_DB:-jarvis_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: jarvis-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - jarvis_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  jarvis-ai:
+    build:
+      context: ./jarvis-ai
+      dockerfile: Dockerfile
+    container_name: jarvis-ai
+    restart: unless-stopped
+    environment:
+      PORT: 8100
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-qwen2.5:1.5b}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+    ports:
+      - "8100:8100"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  jarvis-backend:
+    build:
+      context: ./jarvis-backend
+      dockerfile: Dockerfile
+    container_name: jarvis-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      jarvis-ai:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4100
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-jarvis_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:4300}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-jarvis_dev_access_secret_change_in_production_32chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-jarvis_dev_refresh_secret_change_in_production_32chars}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-jarvis_dev_32byte_encryption_key_00}
+      JARVIS_AI_URL: http://jarvis-ai:8100
+      JARVIS_VOICE_URL: http://jarvis-voice:8200
+      LEADDESK_API_URL: ${LEADDESK_API_URL:-http://host.docker.internal:4000/api/v1}
+      LEADDESK_EXTENSION_TOKEN: ${LEADDESK_EXTENSION_TOKEN:-}
+      LEADDESK_ORG_ID: ${LEADDESK_ORG_ID:-}
+    ports:
+      - "4100:4100"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  jarvis-voice:
+    build:
+      context: ./jarvis-voice
+      dockerfile: Dockerfile
+    container_name: jarvis-voice
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      PIPER_VOICE: ${PIPER_VOICE:-en_US-lessac-medium}
+      WAKE_PHRASE: ${WAKE_PHRASE:-Hey Jarvis}
+    ports:
+      - "8200:8200"
+
+  jarvis-frontend:
+    build:
+      context: ./jarvis-frontend
+      dockerfile: Dockerfile
+    container_name: jarvis-frontend
+    restart: unless-stopped
+    depends_on:
+      - jarvis-backend
+    ports:
+      - "4300:80"
+
+volumes:
+  jarvis_pgdata:
+  jarvis_redisdata:

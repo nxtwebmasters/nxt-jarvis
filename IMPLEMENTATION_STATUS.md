@@ -13,7 +13,7 @@
 | 2 | Local AI engine | Partial | Ollama models, routing, streaming and embeddings verified. **The OpenJarvis SDK is not installed**; `jarvis-ai` calls Ollama directly |
 | 3 | Conversational assistant | Verified | Streaming, stop, regenerate, history, search; commands run real tools |
 | 4 | Memory | Verified | Semantic search, saving by chat, relevant facts used in replies |
-| 5 | LeadDesk integration | Verified | Tasks (create, list, complete, change), follow-ups, calendar, weekly report |
+| 5 | LeadDesk integration | Verified | Tasks (create, list, complete, change), follow-ups, calendar, weekly report. Newer LeadDesk versions limit extension tokens to reading and adding tasks; Jarvis then says what is unavailable and keeps the rest working (checked against a stand-in with the same limits) |
 | 6 | Daily planner | Verified | Work and personal planning, around meetings and routines, with or without LeadDesk. Editable proposals, approval before commit, briefing, reviews |
 | 7 | Voice | Verified with synthetic speech | Starts listening by itself; one "Hey Jarvis" opens a conversation with follow-ups, interruption and goodbyes. Natural voice (Kokoro) with Piper as fallback. In the test runs on this PC, commands were answered about 3 to 5 s after the speaker stopped. A question to the local model took 9 to 20 s, with a filler phrase after 3 to 5 s; the laptop was on battery and busy. Not yet tested with a real microphone, loudspeaker echo or room noise |
 | 8 | Email and calendar | Partial | Calendar works through LeadDesk. **No email or external calendar provider exists** |
@@ -69,4 +69,4 @@
 - LeadDesk calendar changes, deletions, and any write the model chose need the user's approval.
 - A local model is offered only the tools that match the words in a message. Offering all of them took 16 seconds to read on this CPU. A cloud model gets all of them.
 - Results from tools are worded twice: laid out for the screen, and as sentences for speech (`jarvis-backend/src/common/spoken.ts`).
-- LeadDesk stays the system of record for work. Personal items are never written to it, and its tasks are never copied into Jarvis.
+- LeadDesk stays the system of record for work. Personal items are never written to it, and its tasks are never copied into Jarvis. When LeadDesk refuses calendar writes, the planner reserves the time as an event in Jarvis; the task itself stays in LeadDesk.

@@ -51,7 +51,7 @@ export class ApiService {
     try {
       return (await firstValueFrom(request)).data;
     } catch (err: any) {
-      throw new Error(errorText(err));
+      throw Object.assign(new Error(errorText(err)), { code: err?.error?.error?.code });
     }
   }
 }

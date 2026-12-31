@@ -51,6 +51,9 @@ const CLOSED = ['COMPLETED', 'CANCELLED', 'ARCHIVED'];
 
       @if (status()?.authenticated) {
         <section class="card space-y-3">
+          @if (limited()) {
+            <p class="text-sm text-amber-200">LeadDesk lets this token see and add tasks only. To complete or change tasks, or to use follow-ups, your work calendar or the weekly report, open LeadDesk itself. A new token has the same limits.</p>
+          }
           <h2 class="card-title">Open tasks ({{ open().length }})</h2>
           <form class="flex flex-wrap items-end gap-3" (ngSubmit)="add()">
             <label class="min-w-48 flex-1"><span class="label">New task</span><input class="input" name="title" [(ngModel)]="title" /></label>
@@ -66,20 +69,24 @@ const CLOSED = ['COMPLETED', 'CANCELLED', 'ARCHIVED'];
               <span class="min-w-40 flex-1 break-words">{{ t.title }}</span>
               @if (t.dueAt) { <span class="badge" [class]="isOverdue(t) ? 'badge badge-warn' : 'badge'">{{ isOverdue(t) ? 'Overdue: ' : '' }}{{ settings.dateTime(t.dueAt) }}</span> }
               <span class="badge">{{ t.priority }}</span>
-              <button class="btn btn-small" [disabled]="busy()" [attr.aria-label]="'Mark done: ' + t.title" (click)="complete(t)">Done</button>
+              @if (!limited()) {
+                <button class="btn btn-small" [disabled]="busy()" [attr.aria-label]="'Mark done: ' + t.title" (click)="complete(t)">Done</button>
+              }
             </div>
           } @empty {
             <p class="empty">No open tasks.</p>
           }
         </section>
-        <section class="card space-y-3">
-          <h2 class="card-title">Follow-ups</h2>
-          @for (f of followUps(); track f.id) {
-            <div class="row flex-wrap"><span class="min-w-40 flex-1 break-words">{{ f.contactName }}: {{ f.subject }}</span><span class="badge">{{ settings.dateTime(f.nextFollowUpAt) }}</span></div>
-          } @empty {
-            <p class="empty">No open follow-ups.</p>
-          }
-        </section>
+        @if (!limited()) {
+          <section class="card space-y-3">
+            <h2 class="card-title">Follow-ups</h2>
+            @for (f of followUps(); track f.id) {
+              <div class="row flex-wrap"><span class="min-w-40 flex-1 break-words">{{ f.contactName }}: {{ f.subject }}</span><span class="badge">{{ settings.dateTime(f.nextFollowUpAt) }}</span></div>
+            } @empty {
+              <p class="empty">No open follow-ups.</p>
+            }
+          </section>
+        }
       }
     </div>
   `,
@@ -88,6 +95,8 @@ export class LeadDeskComponent extends Page implements OnInit {
   readonly settings = inject(SettingsService);
   readonly status = signal<any>(null);
   readonly editing = signal(false);
+  /** LeadDesk's own limit on extension tokens: tasks can be read and added, nothing else. */
+  readonly limited = signal(false);
   readonly tasks = signal<any[]>([]);
   readonly followUps = signal<any[]>([]);
   readonly open = computed(() => this.tasks().filter((t) => !CLOSED.includes(t.status)));
@@ -111,12 +120,15 @@ export class LeadDeskComponent extends Page implements OnInit {
   }
 
   private async load(): Promise<void> {
-    const [{ tasks }, { followUps }] = await Promise.all([
+    const [tasks, followUps] = await Promise.allSettled([
       this.api.get('/integrations/leaddesk/tasks'),
       this.api.get('/integrations/leaddesk/followups'),
     ]);
-    this.tasks.set(tasks);
-    this.followUps.set(followUps.filter((f: any) => !CLOSED.includes(f.status)));
+    if (tasks.status === 'rejected') throw tasks.reason;
+    this.tasks.set(tasks.value.tasks);
+    this.limited.set(followUps.status === 'rejected' && followUps.reason.code === 'LEADDESK_NOT_PERMITTED');
+    this.followUps.set(followUps.status === 'fulfilled' ? followUps.value.followUps.filter((f: any) => !CLOSED.includes(f.status)) : []);
+    if (followUps.status === 'rejected' && !this.limited()) throw followUps.reason;
   }
 
   async connect(): Promise<void> {

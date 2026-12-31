@@ -213,7 +213,10 @@ export class AssistantEngine {
       return { name: 'personal.todo.add', args: { title: title.charAt(0).toUpperCase() + title.slice(1), ...(args.dueAt ? { dueAt: args.dueAt } : {}) } };
     }
     if (name === 'leaddesk.tasks.list') return { name: 'personal.todo.list', args: { filter: args.filter } };
-    if (name === 'calendar.create') return { name: 'personal.event.add', args: { title: args.title, startAt: args.startAt, endAt: args.endAt } };
+    if (name === 'calendar.create') {
+      const title = String(args.title ?? '').replace(/^personal\s+(?:event|appointment)\s*[:,-]?\s*(?:for\s+)?(?=\S)/i, '');
+      return { name: 'personal.event.add', args: { title: title.charAt(0).toUpperCase() + title.slice(1), startAt: args.startAt, endAt: args.endAt } };
+    }
     return unchanged;
   }
 

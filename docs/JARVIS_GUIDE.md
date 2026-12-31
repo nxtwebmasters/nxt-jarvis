@@ -145,7 +145,12 @@ Skip this if you don't use LeadDesk.
    A new token replaces the old one, so update anything else that uses it, such as the browser extension.
 3. In Jarvis, open **LeadDesk**, paste the token and click **Connect**. The badge should read **Connected**.
 
-If you belong to several LeadDesk organisations, open **Advanced** and enter the Organization ID too.
+If you belong to several LeadDesk organisations, open **Advanced** and enter the Organization ID too. For a LeadDesk that is not on this PC,
+enter its address there as well, ending in `/api/v1`.
+
+**What the token allows.** Newer versions of LeadDesk limit extension tokens to reading and adding tasks. Jarvis then cannot complete or
+change tasks, or use follow-ups, the LeadDesk calendar or the weekly report. The **LeadDesk** page says so when this applies.
+A new token has the same limits; only a change to LeadDesk itself can lift them.
 
 ## 7. Make it yours
 
@@ -277,6 +282,7 @@ Your life outside work. All of it stays on this PC and never goes to LeadDesk.
    Half-hour blocks for personal to-dos go into the rest of the day, after work first. Meetings, events and routines are kept free.
 2. Change start times or remove blocks. Moving a block does not check for clashes, so look before you approve.
 3. Click **Approve plan**. Work blocks become `[Focus]` events in LeadDesk. Personal ones are saved in Jarvis.
+   If LeadDesk does not let Jarvis use its calendar, work blocks are saved in Jarvis too, and Jarvis cannot see your work meetings.
 
 Urgent, high-priority and overdue tasks come first. Tasks already planned that day are skipped. The page also has the
 end-of-day review and the LeadDesk weekly report.
@@ -292,7 +298,7 @@ weekly report need it. Routines are set up on the **Home** page.
 
 ## LeadDesk
 
-View, add and complete tasks, and see follow-ups. Jarvis keeps no copy. Use LeadDesk itself at http://localhost:4200 for everything else.
+View, add and complete tasks, and see follow-ups. With a [limited token](#6-connect-leaddesk) you can only view and add tasks. Jarvis keeps no copy. Use LeadDesk itself at http://localhost:4200 for everything else.
 
 ## Memory
 
@@ -401,6 +407,7 @@ Check **System** on the Today page first.
 | Jarvis misunderstood a command | Say it more directly, like the examples in [Chat](#chat) |
 | LeadDesk is **Not responding** | Start LeadDesk, check `LEADDESK_API_URL` in `.env`, run `docker compose up -d` |
 | LeadDesk says **Access token needed** | Generate a new token and connect again |
+| "LeadDesk does not let Jarvis's access token…" | LeadDesk limits [what the token allows](#6-connect-leaddesk). Do that step in LeadDesk |
 | LeadDesk connects but lists are empty | Connect again with the Organization ID under **Advanced** |
 | The microphone does not work | Use http://localhost:4300 in Chrome or Edge, and allow the microphone from the icon in the address bar |
 | Jarvis does not listen by itself | Open **Voice** and turn on "Hey Jarvis". Check that no other Jarvis tab is open |

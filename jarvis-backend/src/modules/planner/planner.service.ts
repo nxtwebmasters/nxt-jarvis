@@ -46,8 +46,29 @@ interface WorkData {
   events: LeadDeskCalendarEvent[];
   followUps: LeadDeskFollowUp[];
   connected: boolean;
-  /** Set when LeadDesk is connected but did not answer, so the user is not shown a falsely empty day. */
-  problem?: string;
+  /** Why a part is missing, so the user is not shown a falsely empty day. */
+  failed: Partial<Record<WorkPart, unknown>>;
+}
+
+type WorkPart = 'tasks' | 'events' | 'followUps';
+const PART_NAMES: Record<WorkPart, string> = { tasks: 'work tasks', events: 'work meetings', followUps: 'follow-ups' };
+const hasCode = (err: unknown, code: string) => err instanceof AppError && err.code === code;
+
+/** Explains which of the parts a page needs are missing. Undefined when it has them all. */
+function problemWith(work: WorkData, parts: WorkPart[]): string | undefined {
+  const reasons = new Map<string, string[]>();
+  for (const part of parts) {
+    const err = work.failed[part];
+    if (!err) continue;
+    const why = hasCode(err, 'LEADDESK_NOT_PERMITTED')
+      ? "LeadDesk does not let Jarvis's access token see them"
+      : hasCode(err, 'LEADDESK_API_ERROR')
+        ? 'LeadDesk refused my request (check your token on the LeadDesk page)'
+        : 'I could not reach LeadDesk';
+    reasons.set(why, [...(reasons.get(why) ?? []), PART_NAMES[part]]);
+  }
+  const text = [...reasons].map(([why, names]) => `Your ${names.join(' and ')} are missing here: ${why}.`).join(' ');
+  return text || undefined;
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -60,19 +81,19 @@ export class PlannerService {
 
   /** Work from LeadDesk. Personal planning still works when it is not connected or not running. */
   private static async getWork(userId: string): Promise<WorkData> {
-    try {
-      const [tasks, events, followUps] = await Promise.all([
-        LeadDeskService.listTasks(userId),
-        LeadDeskService.listCalendarEvents(userId),
-        LeadDeskService.listFollowUps(userId),
-      ]);
-      return { tasks, events, followUps, connected: true };
-    } catch (err) {
-      const empty = { tasks: [], events: [], followUps: [] };
-      if (err instanceof AppError && err.code === 'LEADDESK_NOT_CONFIGURED') return { ...empty, connected: false };
-      const why = err instanceof AppError && err.code === 'LEADDESK_API_ERROR' ? 'LeadDesk refused my request (check your token on the LeadDesk page)' : 'I could not reach LeadDesk';
-      return { ...empty, connected: true, problem: `${why}, so work tasks and meetings are missing here.` };
-    }
+    const failed: WorkData['failed'] = {};
+    const load = <T>(part: WorkPart, request: Promise<T[]>): Promise<T[]> =>
+      request.catch((err) => {
+        failed[part] = err;
+        return [];
+      });
+    const [tasks, events, followUps] = await Promise.all([
+      load('tasks', LeadDeskService.listTasks(userId)),
+      load('events', LeadDeskService.listCalendarEvents(userId)),
+      load('followUps', LeadDeskService.listFollowUps(userId)),
+    ]);
+    if (hasCode(failed.tasks, 'LEADDESK_NOT_CONFIGURED')) return { tasks: [], events: [], followUps: [], connected: false, failed: {} };
+    return { tasks, events, followUps, connected: true, failed };
   }
 
   private static eventDate(event: LeadDeskCalendarEvent, timezone: string): string {
@@ -119,7 +140,7 @@ export class PlannerService {
     const [work, timezone] = await Promise.all([this.getWork(userId), this.getTimezone(userId)]);
     const date = dateStr ?? localDateString(new Date(), timezone);
     const personal = await this.personalEvents(userId, date, timezone);
-    return { date, events: this.appointmentsOn(work, personal, date, timezone), problem: work.problem };
+    return { date, events: this.appointmentsOn(work, personal, date, timezone), problem: problemWith(work, ['events']) };
   }
 
   static async getMorningBriefing(userId: string) {
@@ -145,14 +166,16 @@ export class PlannerService {
       todos.length && count(todos.length, 'personal to-do'),
     ].filter(Boolean);
     const parts = [
-      work.connected && !work.problem
+      work.connected && !work.failed.tasks
         ? `You have ${count(openTasks.length, 'open task')} (${overdue.length} overdue), ` +
-          `${count(todaysEvents.length, 'calendar event')} today, and ${count(openFollowUps.length, 'open follow-up')}.` +
+          (work.failed.followUps
+            ? `and ${count(todaysEvents.length, 'calendar event')} today.`
+            : `${count(todaysEvents.length, 'calendar event')} today, and ${count(openFollowUps.length, 'open follow-up')}.`) +
           (openTasks.length ? ` Your top priority is "${openTasks[0].title}".` : '')
         : `You have ${count(todaysEvents.length, 'event')} today.`,
       personal.length ? `At home: ${personal.join(' and ')}.` : '',
       pendingRoutines.length ? `Next routine: ${pendingRoutines[0].name}, ${formatTime(this.at(todayStr, pendingRoutines[0].time, timezone), timezone)}.` : '',
-      work.problem ?? '',
+      problemWith(work, ['tasks', 'events', 'followUps']) ?? '',
     ];
 
     return {
@@ -255,7 +278,9 @@ export class PlannerService {
         : fill(windows, openTodos.map((t) => ({ taskId: t.id, title: t.title, priority: 'MEDIUM' as const, source: 'personal' as const })), PERSONAL_BLOCK_MS);
 
     const blocks = [...workBlocks, ...personalBlocks].sort((a, b) => a.startAt.localeCompare(b.startAt));
-    const base = { date, blocks, agenda, problem: work.problem };
+    const keptHere = workBlocks.length && hasCode(work.failed.events, 'LEADDESK_NOT_PERMITTED') ? 'Work blocks will be saved in Jarvis instead of your LeadDesk calendar.' : '';
+    const problem = [problemWith(work, scope === 'personal' ? ['events'] : ['tasks', 'events']), keptHere].filter(Boolean).join(' ') || undefined;
+    const base = { date, blocks, agenda, problem };
     if (!blocks.length) {
       return { ...base, approvalId: null, status: 'EMPTY' as const, reason: this.whyEmpty(scope, isWorkday, openWork.length, openTodos.length, work) };
     }
@@ -302,6 +327,7 @@ export class PlannerService {
       : payload.blocks;
 
     const committed = [...(payload.committed ?? [])];
+    let keptHere = false;
     for (const block of blocks) {
       if (committed.includes(block.taskId)) continue;
       if (block.source === 'personal') {
@@ -310,13 +336,21 @@ export class PlannerService {
           data: { startAt: new Date(block.startAt), endAt: new Date(block.endAt) },
         });
       } else {
-        await LeadDeskService.createCalendarEvent(userId, {
-          title: `${FOCUS_PREFIX}${block.title}`.slice(0, 180),
-          eventType: 'TASK',
-          startAt: block.startAt,
-          endAt: block.endAt,
-          allDay: false,
-        });
+        const title = `${FOCUS_PREFIX}${block.title}`.slice(0, 180);
+        try {
+          await LeadDeskService.createCalendarEvent(userId, {
+            title,
+            eventType: 'TASK',
+            startAt: block.startAt,
+            endAt: block.endAt,
+            allDay: false,
+          });
+        } catch (err) {
+          // The token may not write to the LeadDesk calendar. The time is still worth reserving; the task stays in LeadDesk.
+          if (!hasCode(err, 'LEADDESK_NOT_PERMITTED')) throw err;
+          await PersonalService.create(userId, { kind: 'EVENT', title, startAt: block.startAt, endAt: block.endAt });
+          keptHere = true;
+        }
       }
       committed.push(block.taskId);
       await prisma.approvalRequest.update({
@@ -324,7 +358,7 @@ export class PlannerService {
         data: { payload: { ...payload, committed } as any },
       });
     }
-    return { date: payload.date, blocks };
+    return { date: payload.date, blocks, keptHere };
   }
 
   static async getEveningReview(userId: string) {
@@ -348,7 +382,7 @@ export class PlannerService {
     return {
       date: todayStr,
       workConnected: work.connected,
-      problem: work.problem,
+      problem: problemWith(work, ['tasks']),
       completedCount: completedToday.length,
       unfinishedCount: unfinished.length,
       overdueCount: overdue.length,

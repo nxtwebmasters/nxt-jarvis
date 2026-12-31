@@ -133,7 +133,9 @@ export const assistantTools: JarvisTool[] = [
     render: ({ date, events, problem }: { date: string; events: LeadDeskCalendarEvent[]; problem?: string }, _args, tz) =>
       (events.length
         ? `Your calendar for ${dayLabel(date)}:\n\n${events.map((e) => eventLine(e, tz)).join('\n')}`
-        : `Your calendar is empty on ${dayLabel(date)}.`) + (problem ? `\n\n${problem}` : ''),
+        : problem
+          ? `I see no personal events on ${dayLabel(date)}.`
+          : `Your calendar is empty on ${dayLabel(date)}.`) + (problem ? `\n\n${problem}` : ''),
   },
   {
     name: 'calendar.create',

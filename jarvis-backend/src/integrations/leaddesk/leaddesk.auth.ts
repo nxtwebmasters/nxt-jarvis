@@ -55,7 +55,7 @@ export class LeadDeskAuth {
 
     throw new AppError(
       'LEADDESK_NOT_CONFIGURED',
-      'LeadDesk extension token is not configured. Configure it in Integrations.',
+      'LeadDesk is not connected yet. Add your LeadDesk token on the LeadDesk page.',
       412
     );
   }

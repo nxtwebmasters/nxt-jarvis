@@ -1,11 +1,11 @@
 import { prisma } from '../../infrastructure/database/prisma';
 import { AppError } from '../../common/errors/app-error';
+import { AssistantEngine } from '../assistant/assistant.engine';
+import { detectIntent } from '../assistant/intent';
 import { openJarvisProvider } from '../models/openjarvis.provider';
 import { modelRouterService } from '../models/model-router.service';
-import { toolRegistryService } from '../tools/tool-registry.service';
+import { UsersService } from '../users/users.service';
 import { AGENT_DEFINITIONS } from './agent.definitions';
-
-const MAX_AGENT_TURNS = 4;
 
 export class OrchestratorService {
   static listAgents() {
@@ -30,88 +30,58 @@ export class OrchestratorService {
     if (/\b(email|inbox|draft reply)\b/.test(lower)) return 'email-agent';
     if (/\b(calendar|meeting|conflict)\b/.test(lower)) return 'calendar-agent';
     if (/\b(expense|budget|finance)\b/.test(lower)) return 'finance-agent';
-    if (/\b(browser|automate|playwright|file)\b/.test(lower)) return 'automation-agent';
+    if (/\b(research|explain|summari[sz]e)\b/.test(lower)) return 'research-agent';
     return 'personal-assistant';
   }
 
   static async execute(userId: string, instruction: string, requestedAgent?: string) {
-    const agentName = this.selectAgent(instruction, requestedAgent);
-    const def = AGENT_DEFINITIONS[agentName];
-    if (!def) {
-      throw new AppError('AGENT_NOT_FOUND', `Agent "${agentName}" not found.`, 404);
+    const context = await UsersService.getDateContext(userId);
+    let agentName = this.selectAgent(instruction, requestedAgent);
+    if (!requestedAgent) {
+      // A recognised command goes to an agent that can carry it out.
+      const intent = detectIntent(instruction, context);
+      if ((intent && intent.kind !== 'tool') || (intent && !AGENT_DEFINITIONS[agentName].allowedTools.includes(intent.tool))) {
+        agentName = 'personal-assistant';
+      }
     }
+    const def = AGENT_DEFINITIONS[agentName];
 
     const execution = await prisma.agentExecution.create({
-      data: {
-        userId,
-        agentName,
-        status: 'RUNNING',
-        input: { instruction },
-      },
+      data: { userId, agentName, status: 'RUNNING', input: { instruction } },
     });
 
     try {
       const health = await openJarvisProvider.healthCheck();
       const resolved = modelRouterService.resolveModel(def.operationType, health.installedModels);
+      let content = '';
+      const result = await AssistantEngine.run({
+        userId,
+        message: instruction,
+        context,
+        model: resolved.model,
+        history: [],
+        systemPrompt: def.systemPrompt,
+        allowedTools: def.allowedTools,
+        agentExecutionId: execution.id,
+        onText: (text) => {
+          content += text;
+        },
+      });
 
-      const messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }> = [
-        { role: 'system', content: def.systemPrompt },
-        { role: 'user', content: instruction },
-      ];
-
-      let finalContent = '';
-      for (let turn = 0; turn < MAX_AGENT_TURNS; turn++) {
-        const result = await openJarvisProvider.executeAgent({
-          agentName,
-          model: resolved.model,
-          messages,
-        });
-
-        finalContent = result.content;
-        if (!result.toolCalls.length) {
-          break;
-        }
-
-        for (const call of result.toolCalls) {
-          if (!def.allowedTools.includes(call.name)) {
-            throw new AppError(
-              'TOOL_FORBIDDEN',
-              `Agent "${agentName}" is not authorized to call tool "${call.name}".`,
-              403
-            );
-          }
-          const toolResult = await toolRegistryService.executeTool(
-            userId,
-            call.name,
-            call.arguments,
-            execution.id
-          );
-          messages.push({
-            role: 'tool',
-            content: JSON.stringify({ tool: call.name, result: toolResult }),
-          });
-        }
-      }
-
-      const completed = await prisma.agentExecution.update({
+      return await prisma.agentExecution.update({
         where: { id: execution.id },
         data: {
-          status: 'COMPLETED',
-          output: { content: finalContent, model: resolved.model },
+          status: result.approval ? 'AWAITING_APPROVAL' : 'COMPLETED',
+          output: { content, model: resolved.model, ...(result.approval ? { approval: result.approval } : {}) },
           completedAt: new Date(),
         },
         include: { toolExecutions: true },
       });
-
-      return completed;
     } catch (err: any) {
+      const message = err instanceof AppError ? err.message : 'Agent execution failed.';
       await prisma.agentExecution.update({
         where: { id: execution.id },
-        data: {
-          status: 'FAILED',
-          error: err?.message ?? 'Agent execution failed',
-          completedAt: new Date(),
-        },
+        data: { status: 'FAILED', error: message, completedAt: new Date() },
       });
       throw err;
     }
@@ -122,15 +92,7 @@ export class OrchestratorService {
       where: { userId },
       orderBy: { startedAt: 'desc' },
       take: 30,
-      include: { toolExecutions: true },
-    });
-  }
-
-  static async listApprovals(userId: string) {
-    return prisma.approvalRequest.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 30,
+      include: { toolExecutions: { select: { toolName: true, status: true, durationMs: true } } },
     });
   }
 }

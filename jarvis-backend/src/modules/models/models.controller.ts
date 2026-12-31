@@ -70,7 +70,12 @@ export class ModelsController {
       }
       const upstream = await openJarvisProvider.pullModel(parsed.data.name);
       const body = await upstream.text();
-      return sendSuccess(res, { model: parsed.data.name, output: body.split('\n').filter(Boolean).slice(-3) });
+      const lines = body.split('\n').filter(Boolean);
+      const last = JSON.parse(lines.at(-1) ?? '{}');
+      if (last.status !== 'success') {
+        return sendError(res, 'MODEL_PULL_FAILED', last.error ?? `Could not download ${parsed.data.name}.`, 502);
+      }
+      return sendSuccess(res, { model: parsed.data.name });
     } catch (err) {
       return next(err);
     }

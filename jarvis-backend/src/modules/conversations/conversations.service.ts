@@ -1,6 +1,10 @@
 import { prisma } from '../../infrastructure/database/prisma';
 import { AppError } from '../../common/errors/app-error';
 
+const SEARCH_NOISE = new Set(
+  'the and for with about that this was were did our you last week month yesterday today discuss regarding'.split(' ')
+);
+
 export class ConversationsService {
   static async list(userId: string, search?: string) {
     return prisma.conversation.findMany({
@@ -17,6 +21,28 @@ export class ConversationsService {
       },
       orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }],
       take: 50,
+    });
+  }
+
+  /** Finds the user's own earlier messages that mention every keyword. */
+  static async searchMessages(userId: string, query: string) {
+    const keywords = query
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !SEARCH_NOISE.has(w));
+    if (!keywords.length) return [];
+    return prisma.message.findMany({
+      where: {
+        role: 'user',
+        conversation: { userId },
+        AND: keywords.map((w) => ({ content: { contains: w, mode: 'insensitive' as const } })),
+        // Skip the question being asked right now.
+        createdAt: { lt: new Date(Date.now() - 5_000) },
+      },
+      include: { conversation: { select: { id: true, title: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
     });
   }
 

@@ -1,236 +1,329 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ChatMessageItem, ChatService, ConversationItem } from '../../core/services/chat.service';
+import { ApprovalsService, yesOrNo } from '../../core/services/approvals.service';
+import { ChatMessage, ChatService } from '../../core/services/chat.service';
+import { VoiceService } from '../../core/services/voice.service';
+import { ApprovalCardComponent } from '../../shared/approval-card.component';
+import { MarkdownPipe } from '../../shared/markdown.pipe';
+import { Page } from '../../shared/page';
+
+interface Conversation {
+  id: string;
+  title: string;
+  isPinned: boolean;
+}
+
+const SPEAK_KEY = 'jarvis_speak_replies';
 
 @Component({
   selector: 'app-chat',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, MarkdownPipe, ApprovalCardComponent],
   template: `
-    <div class="h-[calc(100vh-7rem)] flex gap-4 max-w-7xl mx-auto">
-      <!-- Conversations Sidebar -->
-      <aside class="w-72 bg-jarvis-card border border-jarvis-border rounded-xl p-3 flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold text-white">Conversations</h2>
-          <button
-            (click)="newChat()"
-            class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-xs border border-sky-500/30"
-          >
-            + New
-          </button>
-        </div>
-
-        <input
-          [(ngModel)]="searchQuery"
-          (ngModelChange)="loadConversations()"
-          placeholder="Search history..."
-          class="w-full px-3 py-1.5 rounded-lg bg-jarvis-bg border border-jarvis-border text-xs text-white focus:outline-none focus:border-sky-400"
-        />
-
-        <div class="flex-1 overflow-y-auto space-y-1">
+    <div class="mx-auto flex h-full max-w-6xl gap-4">
+      <aside class="card w-full flex-col gap-3 !p-3 md:flex md:w-64" [class.hidden]="!showList()" [class.flex]="showList()">
+        <button class="btn btn-primary" (click)="newChat()">New chat</button>
+        <input class="input" aria-label="Search conversations" placeholder="Search conversations" [(ngModel)]="search" (ngModelChange)="loadConversations()" />
+        <div class="min-h-0 flex-1 space-y-1 overflow-y-auto">
           @for (c of conversations(); track c.id) {
-            <div
-              (click)="selectConversation(c.id)"
-              class="p-2.5 rounded-lg cursor-pointer text-xs flex items-center justify-between gap-2 border transition"
-              [class]="activeConversationId() === c.id ? 'bg-sky-500/15 border-sky-500/30 text-white' : 'bg-transparent border-transparent text-slate-300 hover:bg-slate-800/50'"
-            >
-              <span class="truncate">{{ c.title }}</span>
-              <button
-                (click)="deleteConv(c.id, $event)"
-                class="text-slate-500 hover:text-rose-400"
-                title="Delete"
-              >
-                &times;
-              </button>
+            <div class="group flex items-center rounded-lg text-sm" [class]="c.id === activeId() ? 'bg-sky-500/15 text-white' : 'text-slate-300 hover:bg-slate-800/50'">
+              <button class="min-w-0 flex-1 truncate px-2.5 py-2 text-left" (click)="open(c.id)">{{ c.isPinned ? '📌 ' : '' }}{{ c.title }}</button>
+              <button class="px-1 text-xs text-slate-500 hover:text-white" [attr.aria-label]="(c.isPinned ? 'Unpin ' : 'Pin ') + c.title" (click)="pin(c)">{{ c.isPinned ? 'Unpin' : 'Pin' }}</button>
+              <button class="px-2 text-slate-500 hover:text-rose-400" [attr.aria-label]="'Delete ' + c.title" (click)="remove(c)">&times;</button>
             </div>
+          } @empty {
+            <p class="empty">No conversations.</p>
           }
         </div>
       </aside>
 
-      <!-- Main Chat Area -->
-      <section class="flex-1 bg-jarvis-card border border-jarvis-border rounded-xl flex flex-col overflow-hidden">
-        <div class="px-5 py-3 border-b border-jarvis-border flex items-center justify-between">
-          <div class="text-sm font-medium text-white">Chat with Jarvis</div>
-          <div class="text-xs text-slate-400">
-            @if (activeModel()) {
-              Model: <span class="text-sky-300">{{ activeModel() }}</span>
-            }
-          </div>
+      <section class="card min-w-0 flex-1 flex-col overflow-hidden !p-0 md:flex" [class.hidden]="showList()" [class.flex]="!showList()">
+        <div class="flex items-center justify-between gap-2 border-b border-jarvis-border px-4 py-2 text-xs">
+          <button class="btn btn-small md:hidden" (click)="showList.set(true)">Conversations</button>
+          <label class="ml-auto flex items-center gap-2 text-slate-300">
+            <input type="checkbox" [ngModel]="speakReplies()" (ngModelChange)="setSpeak($event)" /> Read replies aloud
+          </label>
+          @if (voice.speaking()) {
+            <button class="btn btn-small" (click)="voice.stopSpeaking()">Stop speaking</button>
+          }
+          @if (messages().length) {
+            <button class="btn btn-small" [disabled]="streaming()" (click)="clear()">Clear</button>
+          }
         </div>
 
-        <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div #scroller class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           @if (!messages().length) {
-            <div class="text-center text-slate-400 text-sm mt-16 space-y-2">
-              <div class="text-lg font-medium text-slate-200">How can I help you today?</div>
-              <p class="text-xs text-slate-500">
-                Try: "Plan my day", "Summarize my pending LeadDesk tasks", or "Remember I prefer deep work in the morning."
-              </p>
-            </div>
-          }
-
-          @for (m of messages(); track $index) {
-            <div class="flex" [class]="m.role === 'user' ? 'justify-end' : 'justify-start'">
-              <div
-                class="max-w-2xl rounded-xl px-4 py-3 text-sm whitespace-pre-wrap"
-                [class]="m.role === 'user' ? 'bg-sky-500/20 border border-sky-500/30 text-white' : 'bg-jarvis-bg border border-jarvis-border text-slate-200'"
-              >
-                <div>{{ m.content }}</div>
-                @if (m.role === 'assistant' && m.id) {
-                  <div class="mt-2 pt-2 border-t border-jarvis-border/50 flex items-center gap-3 text-xs text-slate-500">
-                    <span>{{ m.modelUsed }}</span>
-                    <button (click)="feedback(m.id, 1)" class="hover:text-emerald-400">Helpful</button>
-                    <button (click)="feedback(m.id, -1)" class="hover:text-rose-400">Needs work</button>
-                  </div>
+            <div class="mt-10 text-center">
+              <h1 class="text-lg font-medium text-white">How can I help?</h1>
+              <div class="mt-4 flex flex-wrap justify-center gap-2">
+                @for (s of suggestions; track s) {
+                  <button class="btn btn-small" (click)="send(s)">{{ s }}</button>
                 }
               </div>
             </div>
           }
+          @for (m of messages(); track $index; let last = $last) {
+            @if (m.role === 'user') {
+              <div class="flex justify-end">
+                <div class="max-w-[85%] whitespace-pre-wrap break-words rounded-xl border border-sky-500/30 bg-sky-500/20 px-4 py-2.5 text-sm text-white">{{ m.content }}</div>
+              </div>
+            } @else {
+              <div class="max-w-[90%] rounded-xl border border-jarvis-border bg-jarvis-bg px-4 py-3 text-sm text-slate-200">
+                @if (m.content) {
+                  <div class="markdown" [innerHTML]="m.content | markdown"></div>
+                } @else {
+                  <span class="animate-pulse text-slate-400">Thinking…</span>
+                }
+                @if (m.metadata?.approval; as approval) {
+                  <div class="mt-3">
+                    @if (m.resolution) {
+                      <div class="markdown rounded-lg border border-jarvis-border p-3 text-slate-300" [innerHTML]="m.resolution | markdown"></div>
+                    } @else {
+                      <app-approval [approval]="approval" (resolved)="resolved(m, $event)" />
+                    }
+                  </div>
+                }
+                @if (m.id) {
+                  <div class="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                    @if (m.metadata?.stopped) { <span>Stopped</span> }
+                    @if (m.modelUsed) { <span>{{ m.modelUsed }}</span> }
+                    <button class="hover:text-white" (click)="copy(m.content)">Copy</button>
+                    <button class="hover:text-white" (click)="speak(m.content)">Listen</button>
+                    @if (last && m.modelUsed && !streaming()) {
+                      <button class="hover:text-white" (click)="regenerate()">Try again</button>
+                    }
+                    <button [class]="m.feedbackScore === 1 ? 'text-emerald-400' : 'hover:text-white'" (click)="feedback(m, 1)">Helpful</button>
+                    <button [class]="m.feedbackScore === -1 ? 'text-rose-400' : 'hover:text-white'" (click)="feedback(m, -1)">Not helpful</button>
+                  </div>
+                }
+              </div>
+            }
+          }
         </div>
 
         @if (error()) {
-          <div class="mx-5 mb-2 p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs">
-            {{ error() }}
-          </div>
+          <div class="alert mx-4 mb-2" role="alert">{{ error() }}</div>
         }
-
-        <form (ngSubmit)="send()" class="p-4 border-t border-jarvis-border flex gap-2">
-          <input
-            [(ngModel)]="prompt"
-            name="prompt"
-            placeholder="Message Jarvis..."
-            [disabled]="streaming()"
-            class="flex-1 px-4 py-2.5 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white focus:outline-none focus:border-sky-400"
-          />
+        <form class="flex items-end gap-2 border-t border-jarvis-border p-3" (ngSubmit)="send(prompt)">
+          <textarea class="input max-h-40 flex-1 resize-none" name="prompt" rows="2" aria-label="Message" placeholder="Message Jarvis" [(ngModel)]="prompt" (keydown.enter)="onEnter($event)"></textarea>
+          <button type="button" class="btn" [class.btn-danger]="voice.recording()" [disabled]="streaming() || transcribing()" (click)="dictate()">
+            {{ voice.recording() ? 'Done' : transcribing() ? '…' : 'Speak' }}
+          </button>
           @if (streaming()) {
-            <button
-              type="button"
-              (click)="stop()"
-              class="px-4 py-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-sm font-medium"
-            >
-              Stop
-            </button>
+            <button type="button" class="btn btn-danger" (click)="stop()">Stop</button>
           } @else {
-            <button
-              type="submit"
-              [disabled]="!prompt.trim()"
-              class="px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm disabled:opacity-50"
-            >
-              Send
-            </button>
+            <button class="btn btn-primary" [disabled]="!prompt.trim()">Send</button>
           }
         </form>
       </section>
     </div>
   `,
 })
-export class ChatComponent implements OnInit {
-  private readonly chatService = inject(ChatService);
+export class ChatComponent extends Page implements OnInit {
+  private readonly chat = inject(ChatService);
+  private readonly approvals = inject(ApprovalsService);
+  readonly voice = inject(VoiceService);
+  private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
-  readonly conversations = signal<ConversationItem[]>([]);
-  readonly activeConversationId = signal<string | undefined>(undefined);
-  readonly messages = signal<ChatMessageItem[]>([]);
+  readonly suggestions = ['Plan my day', 'What are my outstanding tasks?', 'What are my reminders?', 'What do you remember about me?'];
+  readonly conversations = signal<Conversation[]>([]);
+  readonly activeId = signal<string | undefined>(undefined);
+  readonly messages = signal<ChatMessage[]>([]);
+  readonly showList = signal(false);
+  readonly speakReplies = signal(localStorage.getItem(SPEAK_KEY) === 'true');
+  readonly dictating = signal(false);
+  readonly transcribing = computed(() => this.dictating() && !this.voice.recording());
   readonly streaming = signal(false);
-  readonly activeModel = signal<string | null>(null);
-  readonly error = signal<string | null>(null);
 
-  searchQuery = '';
+  search = '';
   prompt = '';
-  private currentStreamId: string | null = null;
+  private streamId: string | null = null;
+  private stopRequested = false;
 
   ngOnInit(): void {
-    this.loadConversations();
+    void this.loadConversations();
+    const message = this.chat.handover();
+    this.chat.handover.set(null);
+    if (message) void this.send(message);
   }
 
-  loadConversations(): void {
-    this.chatService.listConversations(this.searchQuery || undefined).subscribe({
-      next: (res) => this.conversations.set(res.data.conversations),
-      error: () => {},
-    });
+  async loadConversations(): Promise<void> {
+    const params: Record<string, string> = this.search.trim() ? { search: this.search.trim() } : {};
+    const data = await this.api.get('/conversations', params).catch(() => null);
+    if (data) this.conversations.set(data.conversations);
   }
 
   newChat(): void {
-    this.activeConversationId.set(undefined);
+    if (this.streaming()) this.stop();
+    this.activeId.set(undefined);
     this.messages.set([]);
     this.error.set(null);
+    this.showList.set(false);
   }
 
-  selectConversation(id: string): void {
-    this.activeConversationId.set(id);
-    this.chatService.getConversation(id).subscribe({
-      next: (res) => this.messages.set(res.data.conversation.messages),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Failed to load conversation.'),
+  async open(id: string): Promise<void> {
+    if (this.streaming()) this.stop();
+    this.activeId.set(id);
+    this.showList.set(false);
+    await this.run(async () => {
+      const [{ conversation }] = await Promise.all([this.api.get(`/conversations/${id}`), this.approvals.refresh()]);
+      if (this.activeId() !== id) return;
+      const pending = new Set(this.approvals.pending().map((a) => a.id));
+      this.messages.set(
+        conversation.messages.map((m: ChatMessage) => ({
+          ...m,
+          resolution: m.metadata?.approval && !pending.has(m.metadata.approval.id) ? 'Already answered or expired.' : undefined,
+        }))
+      );
+      this.scrollToEnd();
     });
   }
 
-  deleteConv(id: string, event: Event): void {
-    event.stopPropagation();
-    this.chatService.deleteConversation(id).subscribe({
-      next: () => {
-        if (this.activeConversationId() === id) this.newChat();
-        this.loadConversations();
-      },
-    });
+  async pin(c: Conversation): Promise<void> {
+    await this.run(() => this.api.patch(`/conversations/${c.id}`, { isPinned: !c.isPinned }));
+    await this.loadConversations();
   }
 
-  async send(): Promise<void> {
-    const text = this.prompt.trim();
+  async remove(c: Conversation): Promise<void> {
+    if (!confirm(`Delete "${c.title}"?`)) return;
+    if (await this.run(() => this.api.delete(`/conversations/${c.id}`))) {
+      if (this.activeId() === c.id) this.newChat();
+      await this.loadConversations();
+    }
+  }
+
+  async clear(): Promise<void> {
+    if (!confirm('Remove all messages in this conversation?')) return;
+    if (await this.run(() => this.api.post(`/conversations/${this.activeId()}/clear`))) this.messages.set([]);
+  }
+
+  onEnter(event: Event): void {
+    if ((event as KeyboardEvent).shiftKey || (event as KeyboardEvent).isComposing) return;
+    event.preventDefault();
+    void this.send(this.prompt);
+  }
+
+  async send(input: string): Promise<void> {
+    const text = input.trim();
     if (!text || this.streaming()) return;
-
     this.prompt = '';
+
+    const last = this.messages().at(-1);
+    const approval = last?.resolution ? undefined : last?.metadata?.approval;
+    const decision = approval && yesOrNo(text);
+    if (approval && decision) {
+      await this.run(async () => this.resolved(last!, await this.approvals.resolve(approval.id, decision)));
+      return;
+    }
+    this.messages.update((list) => [...list, { id: '', role: 'user', content: text }]);
+    await this.reply({ message: text });
+  }
+
+  async regenerate(): Promise<void> {
+    const question = this.messages().at(-2);
+    if (!question) return;
+    this.messages.update((list) => list.slice(0, -1));
+    await this.reply({ message: question.content, regenerate: true });
+  }
+
+  private async reply(payload: { message: string; regenerate?: boolean }): Promise<void> {
     this.error.set(null);
     this.streaming.set(true);
+    this.stopRequested = false;
+    this.voice.stopSpeaking();
+    let reply: ChatMessage = { id: '', role: 'assistant', content: '' };
+    this.messages.update((list) => [...list, reply]);
+    this.scrollToEnd();
+    // Matching by identity means a reply never lands in a conversation opened meanwhile.
+    const change = (changes: Partial<ChatMessage>) => {
+      const next = { ...reply, ...changes };
+      this.messages.update((list) => list.map((m) => (m === reply ? next : m)));
+      reply = next;
+    };
+    const drop = () => this.messages.update((list) => list.filter((m) => m !== reply));
 
-    this.messages.update((prev) => [
-      ...prev,
-      { id: '', role: 'user', content: text },
-      { id: '', role: 'assistant', content: '' },
-    ]);
-
-    await this.chatService.streamMessage(
-      { conversationId: this.activeConversationId(), message: text },
-      {
-        onMeta: (meta) => {
-          this.currentStreamId = meta.streamId;
-          this.activeConversationId.set(meta.conversationId);
-          this.activeModel.set(meta.model);
-        },
-        onToken: (token) => {
-          this.messages.update((prev) => {
-            const copy = [...prev];
-            const last = copy[copy.length - 1];
-            copy[copy.length - 1] = { ...last, content: last.content + token };
-            return copy;
-          });
-        },
-        onDone: (done) => {
-          this.streaming.set(false);
-          this.currentStreamId = null;
-          this.messages.update((prev) => {
-            const copy = [...prev];
-            const last = copy[copy.length - 1];
-            copy[copy.length - 1] = { ...last, id: done.messageId, modelUsed: done.model };
-            return copy;
-          });
-          this.loadConversations();
-        },
-        onError: (err) => {
-          this.streaming.set(false);
-          this.currentStreamId = null;
-          this.error.set(err);
-        },
-      }
-    );
+    try {
+      const done = await this.chat.send(
+        { ...payload, conversationId: this.activeId() },
+        {
+          onMeta: (meta) => {
+            this.streamId = meta.streamId;
+            if (this.messages().includes(reply)) this.activeId.set(meta.conversationId);
+            if (this.stopRequested) this.stop();
+          },
+          onToken: (token) => {
+            const follow = this.nearEnd();
+            change({ content: reply.content + token });
+            if (follow) this.scrollToEnd();
+          },
+        }
+      );
+      if (done) change({ id: done.messageId, modelUsed: done.model, metadata: done.metadata });
+      else if (!reply.content) drop();
+      this.scrollToEnd();
+      if (this.speakReplies() && done && !done.metadata.stopped && this.messages().includes(reply)) void this.speak(reply.content);
+    } catch (err: any) {
+      if (!reply.content) drop();
+      this.error.set(err.message);
+    } finally {
+      this.streaming.set(false);
+      this.streamId = null;
+      void this.loadConversations();
+    }
   }
 
   stop(): void {
-    if (this.currentStreamId) {
-      this.chatService.stopStream(this.currentStreamId).subscribe();
-    }
-    this.streaming.set(false);
+    this.stopRequested = true;
+    if (this.streamId) this.chat.stop(this.streamId).catch(() => undefined);
   }
 
-  feedback(messageId: string, score: -1 | 0 | 1): void {
-    this.chatService.setFeedback(messageId, score).subscribe();
+  resolved(message: ChatMessage, resolution: string): void {
+    this.messages.update((list) => list.map((m) => (m === message ? { ...m, resolution } : m)));
+    this.scrollToEnd();
+  }
+
+  async dictate(): Promise<void> {
+    if (this.voice.recording()) return this.voice.stopRecording();
+    this.dictating.set(true);
+    await this.run(async () => {
+      const text = await this.voice.listen();
+      this.dictating.set(false);
+      if (text) await this.send(text);
+      else this.error.set('I did not hear anything. Check your microphone and try again.');
+    });
+    this.dictating.set(false);
+  }
+
+  setSpeak(on: boolean): void {
+    this.speakReplies.set(on);
+    localStorage.setItem(SPEAK_KEY, String(on));
+    if (!on) this.voice.stopSpeaking();
+  }
+
+  async speak(text: string): Promise<void> {
+    await this.voice.speak(text).catch((err) => this.error.set(err.message));
+  }
+
+  async copy(text: string): Promise<void> {
+    await this.run(() => navigator.clipboard.writeText(text));
+  }
+
+  async feedback(m: ChatMessage, score: 1 | -1): Promise<void> {
+    const next = m.feedbackScore === score ? 0 : score;
+    if (await this.run(() => this.api.post(`/conversations/messages/${m.id}/feedback`, { score: next }))) {
+      this.messages.update((list) => list.map((x) => (x.id === m.id ? { ...x, feedbackScore: next } : x)));
+    }
+  }
+
+  private nearEnd(): boolean {
+    const el = this.scroller().nativeElement;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }
+
+  private scrollToEnd(): void {
+    setTimeout(() => {
+      const el = this.scroller().nativeElement;
+      el.scrollTop = el.scrollHeight;
+    });
   }
 }

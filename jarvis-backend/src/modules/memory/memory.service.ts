@@ -4,6 +4,8 @@ import { openJarvisProvider } from '../models/openjarvis.provider';
 import { AppError } from '../../common/errors/app-error';
 
 const SENSITIVE_PATTERN = /(password\s*[:=]|api[_-]?key\s*[:=]|secret\s*[:=]|Bearer\s+[A-Za-z0-9._-]{16,}|ldext_[A-Za-z0-9]+)/i;
+// Measured with nomic-embed-text: related questions score above this and unrelated ones below.
+const RELEVANT_SIMILARITY = 0.6;
 
 export class MemoryService {
   static assertSafeContent(content: string): void {
@@ -76,7 +78,7 @@ export class MemoryService {
   static async search(userId: string, query: string, category?: MemoryCategory, limit = 10) {
     let queryEmbedding: number[] | null = null;
     try {
-      const vec = await openJarvisProvider.embed(query);
+      const vec = await openJarvisProvider.embed(`search_query: ${query}`);
       if (vec.length === 768) {
         queryEmbedding = vec;
       }
@@ -97,6 +99,7 @@ export class MemoryService {
           externalRef: string | null;
           createdAt: Date;
           score: number;
+          similarity: number;
         }>
       >`
         SELECT
@@ -107,6 +110,7 @@ export class MemoryService {
           importance,
           "externalRef",
           "createdAt",
+          COALESCE(1 - (embedding <=> ${vectorLiteral}::vector), 0) AS similarity,
           (
             COALESCE(1 - (embedding <=> ${vectorLiteral}::vector), 0) * 0.7
             + CASE WHEN content ILIKE ${'%' + query + '%'} THEN 0.2 ELSE 0 END
@@ -136,6 +140,13 @@ export class MemoryService {
       take: limit,
     });
     return { mode: 'keyword_fallback', results: rows };
+  }
+
+  /** Only memories that are actually about the text, for answering questions and informing replies. */
+  static async relevant(userId: string, text: string, limit: number) {
+    const { mode, results } = await this.search(userId, text, undefined, limit);
+    if (mode === 'keyword_fallback') return results;
+    return (results as Array<{ content: string; similarity: number }>).filter((m) => m.similarity >= RELEVANT_SIMILARITY);
   }
 
   static async update(
@@ -176,7 +187,7 @@ export class MemoryService {
 
   private static async updateEmbedding(memoryId: string, text: string): Promise<void> {
     try {
-      const vec = await openJarvisProvider.embed(text);
+      const vec = await openJarvisProvider.embed(`search_document: ${text}`);
       if (vec.length === 768) {
         const vectorLiteral = `[${vec.join(',')}]`;
         await prisma.$executeRaw`

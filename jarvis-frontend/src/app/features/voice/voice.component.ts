@@ -1,94 +1,87 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { environment } from '../../../environments/environment';
+import { Component, computed, inject } from '@angular/core';
+import { VoiceService } from '../../core/services/voice.service';
+import { VoiceSessionService } from '../../core/services/voice-session.service';
+import { ApprovalCardComponent } from '../../shared/approval-card.component';
+import { MarkdownPipe } from '../../shared/markdown.pipe';
 
 @Component({
   selector: 'app-voice',
   standalone: true,
-  imports: [CommonModule],
+  imports: [MarkdownPipe, ApprovalCardComponent],
   template: `
-    <div class="max-w-3xl mx-auto space-y-6">
+    <div class="page">
       <div>
-        <h1 class="text-2xl font-semibold text-white">Voice Assistant</h1>
-        <p class="text-sm text-slate-400 mt-1">
-          Local speech-to-text (faster-whisper), wake word (openWakeWord), and Piper TTS
-        </p>
+        <h1 class="page-title">Voice</h1>
+        <p class="page-note">Speech is processed on this computer. Audio is never stored or sent to the internet.</p>
       </div>
-
-      <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-white">Voice Engine Status</span>
-          <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-sky-300">
-            {{ status()?.status || 'checking...' }}
-          </span>
-        </div>
-        @if (status()?.capabilities; as cap) {
-          <div class="grid grid-cols-2 gap-3 text-xs text-slate-300">
-            <div>Wake Phrase: <span class="text-white">{{ cap.wake_phrase }}</span></div>
-            <div>Whisper Model: <span class="text-white">{{ cap.whisper_model }}</span></div>
-            <div>Piper Voice: <span class="text-white">{{ cap.piper_voice }}</span></div>
-            <div>Faster-Whisper: <span class="text-white">{{ cap.faster_whisper_installed ? 'Ready' : 'Missing' }}</span></div>
-          </div>
-        }
-      </div>
-
-      <div class="p-8 rounded-xl bg-jarvis-card border border-jarvis-border text-center space-y-4">
+      @if (session.error()) {
+        <div class="alert" role="alert">{{ session.error() }}</div>
+      }
+      <div class="card flex flex-col items-center gap-4 py-8 text-center">
         <button
-          (click)="toggleRecording()"
-          class="px-8 py-4 rounded-full font-semibold text-sm transition"
-          [class]="recording() ? 'bg-rose-500 text-white animate-pulse' : 'bg-sky-500 hover:bg-sky-400 text-slate-950'"
+          class="h-28 w-28 rounded-full border-2 text-sm font-semibold transition"
+          [class]="session.state() === 'idle' ? 'border-sky-400 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30' : 'animate-pulse border-emerald-400 bg-emerald-500/20 text-emerald-200'"
+          (click)="press()"
         >
-          {{ recording() ? 'Stop Listening' : 'Push to Talk' }}
+          {{ buttonLabel() }}
         </button>
-        <p class="text-xs text-slate-400">
-          Browser microphone capture uses Web Audio API; audio is processed locally by jarvis-voice.
+        <p class="text-sm text-slate-300" aria-live="polite">{{ hint() }}</p>
+        <button class="btn" [class.btn-danger]="session.handsFree()" [disabled]="session.starting()" (click)="toggleHandsFree()">
+          {{ session.starting() ? 'Starting…' : session.handsFree() ? 'Turn off "Hey Jarvis"' : 'Turn on "Hey Jarvis"' }}
+        </button>
+        <p class="max-w-md text-xs text-slate-500">
+          While it is on, "Hey Jarvis" works on every page. Keep this browser tab open.
         </p>
-        @if (transcript()) {
-          <div class="p-3 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-slate-200">
-            {{ transcript() }}
-          </div>
-        }
       </div>
+
+      @if (session.messages().length) {
+        <div class="card space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="card-title">This conversation</h2>
+            <button class="btn btn-small" [disabled]="session.state() !== 'idle'" (click)="session.newConversation()">Start over</button>
+          </div>
+          @for (m of session.messages(); track $index) {
+            <div class="text-sm">
+              <div class="text-xs text-slate-500">{{ m.role === 'user' ? 'You' : 'Jarvis' }}</div>
+              <div class="markdown text-slate-200" [innerHTML]="m.content | markdown"></div>
+              @if (m.metadata?.approval; as approval) {
+                @if (m.resolution) {
+                  <p class="text-xs text-slate-500">Answered.</p>
+                } @else {
+                  <app-approval class="mt-2 block" [approval]="approval" (resolved)="session.resolved(m, $event)" />
+                }
+              }
+            </div>
+          }
+        </div>
+      }
     </div>
   `,
 })
-export class VoiceComponent implements OnInit {
-  private readonly http = inject(HttpClient);
-  readonly status = signal<any>(null);
-  readonly recording = signal(false);
-  readonly transcript = signal<string | null>(null);
-  private mediaRecorder: MediaRecorder | null = null;
+export class VoiceComponent {
+  readonly session = inject(VoiceSessionService);
+  private readonly voice = inject(VoiceService);
 
-  private headers(): HttpHeaders {
-    return new HttpHeaders({ Authorization: `Bearer ${localStorage.getItem('jarvis_access_token') || ''}` });
+  readonly buttonLabel = computed(() => ({ idle: 'Talk', listening: 'Done', thinking: 'Cancel', speaking: 'Stop' })[this.session.state()]);
+  readonly hint = computed(() => {
+    switch (this.session.state()) {
+      case 'listening': return 'Listening. I stop when you pause.';
+      case 'thinking': return 'Working on it…';
+      case 'speaking': return 'Speaking…';
+      default: return this.session.handsFree() ? 'Say "Hey Jarvis", then your request.' : 'Press Talk and say, for example, "Remind me to call Ali tomorrow at 3".';
+    }
+  });
+
+  press(): void {
+    switch (this.session.state()) {
+      case 'idle': return void this.session.talk();
+      case 'listening': return this.voice.stopRecording();
+      default: return this.session.cancel();
+    }
   }
 
-  ngOnInit(): void {
-    this.http.get<any>(`${environment.apiBaseUrl}/assistant/voice/status`, { headers: this.headers() }).subscribe({
-      next: (res) => this.status.set(res.data),
-      error: () => this.status.set({ status: 'down' }),
-    });
-  }
-
-  async toggleRecording(): Promise<void> {
-    if (this.recording()) {
-      this.mediaRecorder?.stop();
-      this.recording.set(false);
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      this.mediaRecorder = new MediaRecorder(stream);
-      this.mediaRecorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        this.transcript.set('Audio captured. Connect jarvis-voice container for local Whisper transcription.');
-      };
-      this.mediaRecorder.start();
-      this.recording.set(true);
-    } catch {
-      this.transcript.set('Microphone permission denied or unavailable.');
-    }
+  toggleHandsFree(): void {
+    if (this.session.handsFree()) this.session.stopHandsFree();
+    else void this.session.startHandsFree();
   }
 }

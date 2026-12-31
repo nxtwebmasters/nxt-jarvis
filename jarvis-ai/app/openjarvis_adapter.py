@@ -197,6 +197,7 @@ class OpenJarvisAdapter:
         num_ctx: int | None = None,
         tools: list[dict[str, Any]] | None = None,
         keep_alive: str = "5m",
+        think: bool = False,
     ) -> AsyncIterator[bytes]:
         target_model = model or settings.ollama_default_model
         options: dict[str, Any] = {"temperature": temperature}
@@ -209,24 +210,44 @@ class OpenJarvisAdapter:
             "stream": True,
             "keep_alive": keep_alive,
             "options": options,
+            "think": think,
         }
         if tools:
             payload["tools"] = tools
 
         started = time.monotonic()
-        async with httpx.AsyncClient(timeout=settings.request_timeout_seconds) as client:
-            async with client.stream("POST", f"{self.ollama_base_url}/api/chat", json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    try:
+        try:
+            async with httpx.AsyncClient(timeout=settings.request_timeout_seconds) as client:
+                async with client.stream("POST", f"{self.ollama_base_url}/api/chat", json=payload) as resp:
+                    if resp.status_code >= 400:
+                        yield self._error_line(await self._error_message(resp, target_model))
+                        return
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
                         chunk = json.loads(line)
                         if chunk.get("done"):
                             chunk["jarvis_latency_ms"] = int((time.monotonic() - started) * 1000)
                         yield (json.dumps(chunk) + "\n").encode("utf-8")
-                    except json.JSONDecodeError:
-                        yield (line + "\n").encode("utf-8")
+        except httpx.TimeoutException:
+            yield self._error_line("The local model took too long to respond.")
+        except httpx.HTTPError:
+            yield self._error_line("Ollama is not reachable. Start Ollama and try again.")
+
+    @staticmethod
+    def _error_line(message: str) -> bytes:
+        # The response has already started, so errors travel as a line of the stream.
+        return (json.dumps({"error": message, "done": True}) + "\n").encode("utf-8")
+
+    @staticmethod
+    async def _error_message(resp: httpx.Response, model: str) -> str:
+        if resp.status_code == 404:
+            return f"Model '{model}' is not installed. Run: ollama pull {model}"
+        try:
+            detail = json.loads(await resp.aread()).get("error", "")
+        except ValueError:
+            detail = ""
+        return f"Ollama returned an error: {detail or resp.status_code}"
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         target_model = model or settings.ollama_embed_model

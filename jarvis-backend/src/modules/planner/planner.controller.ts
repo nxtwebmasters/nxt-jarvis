@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { PlannerService } from './planner.service';
+import { PlannerService, approvedBlocksSchema } from './planner.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 import { sendError, sendSuccess } from '../../common/response';
 
 const proposeSchema = z.object({
@@ -32,7 +33,11 @@ export class PlannerController {
 
   static async approveSchedule(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await PlannerService.resolveScheduleApproval(req.user!.userId, req.params.id, true);
+      const result = await ApprovalsService.approve(
+        req.user!.userId,
+        req.params.id,
+        approvedBlocksSchema.parse(req.body?.blocks)
+      );
       return sendSuccess(res, result);
     } catch (err) {
       return next(err);
@@ -41,7 +46,7 @@ export class PlannerController {
 
   static async rejectSchedule(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await PlannerService.resolveScheduleApproval(req.user!.userId, req.params.id, false);
+      const result = await ApprovalsService.reject(req.user!.userId, req.params.id);
       return sendSuccess(res, result);
     } catch (err) {
       return next(err);

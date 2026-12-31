@@ -12,6 +12,7 @@ const event = (startAt: string, endAt: string | null, allDay = false) =>
 function setup(timezone: string, tasks: any[], events: any[]) {
   vi.spyOn(prisma.user, 'findUnique').mockResolvedValue({ timezone } as any);
   vi.spyOn(prisma.userPreference, 'findUnique').mockResolvedValue(null);
+  vi.spyOn(prisma.approvalRequest, 'updateMany').mockResolvedValue({ count: 0 });
   vi.spyOn(prisma.approvalRequest, 'create').mockResolvedValue({ id: 'a', status: 'PENDING' } as any);
   vi.spyOn(LeadDeskService, 'listTasks').mockResolvedValue(tasks);
   vi.spyOn(LeadDeskService, 'listFollowUps').mockResolvedValue([]);
@@ -53,6 +54,20 @@ describe('planner in the user timezone', () => {
     const plan = await PlannerService.proposeDailySchedule('u');
     expect(plan.blocks).toHaveLength(9);
     expect(plan.blocks[8].endAt).toBe('2027-01-01T13:00:00.000Z');
+  });
+
+  it('plans only the time that is left, around meetings, and skips tasks already planned', async () => {
+    vi.setSystemTime(new Date('2027-01-01T09:10:00Z')); // 2:10 PM in Karachi
+    setup('Asia/Karachi', [task('1'), task('2'), task('3')], [
+      { ...event('2027-01-01T05:00:00.000Z', '2027-01-01T06:00:00.000Z'), title: '[Focus] 1' },
+      event('2027-01-01T10:00:00.000Z', '2027-01-01T10:30:00.000Z'),
+      { ...event('2027-01-01T11:00:00.000Z', null, true), type: 'TASK' },
+    ]);
+    const plan = await PlannerService.proposeDailySchedule('u');
+    expect(plan.blocks.map((b) => [b.title, b.startAt])).toEqual([
+      ['2', '2027-01-01T10:30:00.000Z'],
+      ['3', '2027-01-01T11:30:00.000Z'],
+    ]);
   });
 
   it('counts events and completed tasks by local date', async () => {

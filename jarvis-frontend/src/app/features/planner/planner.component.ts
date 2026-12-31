@@ -1,133 +1,152 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { environment } from '../../../environments/environment';
+import { FormsModule } from '@angular/forms';
+import { ApprovalsService } from '../../core/services/approvals.service';
+import { SettingsService } from '../../core/services/settings.service';
+import { MarkdownPipe } from '../../shared/markdown.pipe';
+import { Page } from '../../shared/page';
+
+interface Block {
+  taskId: string;
+  title: string;
+  startAt: string;
+  endAt: string;
+}
 
 @Component({
   selector: 'app-planner',
   standalone: true,
-  imports: [CommonModule],
+  imports: [FormsModule, MarkdownPipe],
   template: `
-    <div class="max-w-6xl mx-auto space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-semibold text-white">Daily Planner</h1>
-          <p class="text-sm text-slate-400 mt-1">
-            Morning briefing, priority scheduling &amp; human-approved calendar commitments
-          </p>
-        </div>
-        <div class="flex gap-2">
-          <button
-            (click)="propose()"
-            class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm"
-          >
-            Propose Today's Schedule
-          </button>
-          <button
-            (click)="loadBriefing()"
-            class="px-4 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-sm"
-          >
-            Refresh Briefing
-          </button>
-        </div>
+    <div class="page">
+      <div>
+        <h1 class="page-title">Planner</h1>
+        <p class="page-note">Jarvis fits your LeadDesk tasks around your calendar. Nothing is saved until you approve it.</p>
       </div>
+      @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
+      @if (notice()) { <div class="notice markdown" [innerHTML]="notice() | markdown"></div> }
 
-      @if (error()) {
-        <div class="p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs">
-          {{ error() }}
+      <section class="card space-y-4">
+        <div class="flex flex-wrap items-end gap-3">
+          <label><span class="label">Day</span><input type="date" class="input" [(ngModel)]="date" /></label>
+          <button class="btn btn-primary" [disabled]="busy()" (click)="propose()">Suggest a plan</button>
+          @if (settings.current(); as s) {
+            <span class="pb-2 text-xs text-slate-400">Working hours {{ s.workdayStart }}–{{ s.workdayEnd }}, {{ s.timezone }}. Change them in Settings.</span>
+          }
         </div>
-      }
 
-      @if (briefing(); as b) {
-        <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-3">
-          <div class="text-xs uppercase tracking-wider text-sky-400">Morning Briefing ({{ b.date }})</div>
-          <p class="text-base text-white">{{ b.summary }}</p>
-          <div class="text-xs text-slate-400">
-            Working Hours: {{ b.workingHours.start }} &ndash; {{ b.workingHours.end }}
-          </div>
-        </div>
-      }
-
-      @if (proposal(); as p) {
-        <div class="p-5 rounded-xl bg-jarvis-card border border-sky-500/40 space-y-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-sm font-semibold text-white">Proposed Schedule ({{ p.date }})</h2>
-              <p class="text-xs text-slate-400">Status: {{ p.status }} &bull; Nothing is committed until you approve.</p>
+        @if (proposal(); as p) {
+          @if (p.status === 'EMPTY') {
+            <p class="text-sm text-slate-300">{{ p.reason }}</p>
+          } @else {
+            <h2 class="card-title">Suggested plan for {{ p.date }}</h2>
+            @for (b of blocks(); track b.taskId) {
+              <div class="row flex-wrap">
+                <span class="min-w-40 flex-1 break-words">{{ b.title }}</span>
+                <input type="time" class="input !w-auto" [attr.aria-label]="'Start time for ' + b.title" [ngModel]="settings.clock(b.startAt)" (change)="move(b, $any($event.target).value)" />
+                <span class="text-xs text-slate-400">to {{ settings.time(b.endAt) }}</span>
+                <button class="btn btn-small" (click)="drop(b)">Remove</button>
+              </div>
+            } @empty {
+              <p class="empty">You removed every block.</p>
+            }
+            <div class="flex gap-2">
+              <button class="btn btn-primary" [disabled]="busy() || !blocks().length" (click)="approve()">Approve and add to calendar</button>
+              <button class="btn" [disabled]="busy()" (click)="reject()">Discard</button>
             </div>
-            @if (p.status === 'PENDING') {
-              <div class="flex gap-2">
-                <button
-                  (click)="approve(p.approvalId)"
-                  class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs"
-                >
-                  Approve &amp; Commit to LeadDesk
-                </button>
-                <button
-                  (click)="reject(p.approvalId)"
-                  class="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs"
-                >
-                  Reject
-                </button>
-              </div>
-            }
-          </div>
+          }
+        }
+      </section>
 
-          <div class="space-y-2">
-            @for (block of p.blocks; track block.taskId) {
-              <div class="p-3 rounded-lg bg-jarvis-bg border border-jarvis-border flex items-center justify-between text-sm">
-                <span class="text-white">{{ block.title }}</span>
-                <span class="text-xs text-sky-300">
-                  {{ block.startAt | date:'shortTime' }} &ndash; {{ block.endAt | date:'shortTime' }}
-                </span>
-              </div>
-            }
-          </div>
+      <section class="card space-y-3">
+        <div class="flex flex-wrap gap-2">
+          <button class="btn" [disabled]="busy()" (click)="loadEvening()">End-of-day review</button>
+          <button class="btn" [disabled]="busy()" (click)="loadWeekly()">Weekly report</button>
         </div>
-      }
+        @if (evening(); as r) {
+          <p class="text-sm text-slate-200">Completed today: {{ r.completedCount }}. Still open: {{ r.unfinishedCount }} ({{ r.overdueCount }} overdue).</p>
+          @for (t of r.completedToday; track t.id) {
+            <div class="row"><span>{{ t.title }}</span><span class="badge badge-ok">Done</span></div>
+          }
+          @if (r.carryForwardSuggestions.length) {
+            <h3 class="card-title">Carry forward</h3>
+            @for (t of r.carryForwardSuggestions; track t.id) {
+              <div class="row"><span>{{ t.title }}</span><span class="badge">{{ t.priority }}</span></div>
+            }
+          }
+        }
+        @if (weekly(); as w) {
+          <div class="markdown text-sm text-slate-200" [innerHTML]="w | markdown"></div>
+        }
+      </section>
     </div>
   `,
 })
-export class PlannerComponent implements OnInit {
-  private readonly http = inject(HttpClient);
-  readonly briefing = signal<any>(null);
+export class PlannerComponent extends Page implements OnInit {
+  readonly settings = inject(SettingsService);
+  private readonly approvals = inject(ApprovalsService);
   readonly proposal = signal<any>(null);
-  readonly error = signal<string | null>(null);
+  readonly blocks = signal<Block[]>([]);
+  readonly evening = signal<any>(null);
+  readonly weekly = signal<string | null>(null);
+  date = '';
 
-  private headers(): HttpHeaders {
-    return new HttpHeaders({ Authorization: `Bearer ${localStorage.getItem('jarvis_access_token') || ''}` });
+  async ngOnInit(): Promise<void> {
+    const { timezone } = this.settings.current() ?? (await this.settings.load().catch(() => ({ timezone: undefined })));
+    this.date = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
   }
 
-  ngOnInit(): void {
-    this.loadBriefing();
-  }
-
-  loadBriefing(): void {
-    this.error.set(null);
-    this.http.get<any>(`${environment.apiBaseUrl}/planner/morning-briefing`, { headers: this.headers() }).subscribe({
-      next: (res) => this.briefing.set(res.data),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Configure LeadDesk to generate daily briefing.'),
+  async propose(): Promise<void> {
+    await this.run(async () => {
+      const proposal = await this.api.post('/planner/propose', this.date ? { date: this.date } : {});
+      this.proposal.set(proposal);
+      this.blocks.set(proposal.blocks);
     });
   }
 
-  propose(): void {
-    this.error.set(null);
-    this.http.post<any>(`${environment.apiBaseUrl}/planner/propose`, {}, { headers: this.headers() }).subscribe({
-      next: (res) => this.proposal.set(res.data),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Failed to propose schedule.'),
-    });
+  /** Moves a block to a new start time on the same day, keeping its length. */
+  move(block: Block, clock: string): void {
+    if (!clock) return;
+    const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+    const shift = (minutes(clock) - minutes(this.settings.clock(block.startAt))) * 60_000;
+    const shifted = (value: string) => new Date(new Date(value).getTime() + shift).toISOString();
+    this.blocks.update((list) =>
+      list
+        .map((b) => (b === block ? { ...b, startAt: shifted(b.startAt), endAt: shifted(b.endAt) } : b))
+        .sort((a, b) => a.startAt.localeCompare(b.startAt))
+    );
   }
 
-  approve(id: string): void {
-    this.http.post<any>(`${environment.apiBaseUrl}/planner/proposals/${id}/approve`, {}, { headers: this.headers() }).subscribe({
-      next: () => this.proposal.update((p) => ({ ...p, status: 'APPROVED' })),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Approval failed.'),
-    });
+  drop(block: Block): void {
+    this.blocks.update((list) => list.filter((b) => b !== block));
   }
 
-  reject(id: string): void {
-    this.http.post<any>(`${environment.apiBaseUrl}/planner/proposals/${id}/reject`, {}, { headers: this.headers() }).subscribe({
-      next: () => this.proposal.update((p) => ({ ...p, status: 'REJECTED' })),
+  async approve(): Promise<void> {
+    const blocks = this.blocks().map(({ taskId, startAt, endAt }) => ({ taskId, startAt, endAt }));
+    await this.finish('approve', { blocks });
+  }
+
+  async reject(): Promise<void> {
+    await this.finish('reject');
+  }
+
+  private async finish(answer: 'approve' | 'reject', body: unknown = {}): Promise<void> {
+    let message = '';
+    const ok = await this.run(async () => {
+      message = await this.approvals.resolve(this.proposal().approvalId, answer, body);
+    });
+    if (!ok) return;
+    this.proposal.set(null);
+    this.notice.set(message);
+  }
+
+  async loadEvening(): Promise<void> {
+    await this.run(async () => this.evening.set(await this.api.get('/planner/evening-review')));
+  }
+
+  async loadWeekly(): Promise<void> {
+    await this.run(async () => {
+      const report = await this.api.get('/planner/weekly-review');
+      this.weekly.set((report?.digest ?? report)?.markdown ?? 'Your weekly report is ready in LeadDesk.');
     });
   }
 }

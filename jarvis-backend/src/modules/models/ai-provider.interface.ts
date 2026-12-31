@@ -46,6 +46,7 @@ export interface ModelInfo {
 
 export interface AgentRequest {
   agentName: string;
+  temperature?: number;
   messages: AIMessage[];
   model?: string;
   tools?: Array<Record<string, unknown>>;

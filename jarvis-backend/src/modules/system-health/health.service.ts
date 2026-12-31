@@ -25,6 +25,7 @@ export interface SystemHealthReport {
     aiService: DependencyHealth;
     ollama: DependencyHealth;
     leadDesk: DependencyHealth;
+    voice: DependencyHealth;
   };
 }
 
@@ -55,8 +56,11 @@ async function probeUrl(url: string, timeoutMs = 2500): Promise<{ ok: boolean; l
 export class HealthService {
   static async getHealth(): Promise<SystemHealthReport> {
     const dbHealth = await this.checkDatabase();
-    const aiProbe = await probeUrl(`${env.JARVIS_AI_URL}/health`);
-    const leadDeskProbe = await probeUrl(`${env.LEADDESK_API_URL}/health`);
+    const [aiProbe, leadDeskProbe, voiceProbe] = await Promise.all([
+      probeUrl(`${env.JARVIS_AI_URL}/health`),
+      probeUrl(`${env.LEADDESK_API_URL}/health`),
+      probeUrl(`${env.JARVIS_VOICE_URL}/health`),
+    ]);
 
     const aiService: DependencyHealth = aiProbe.ok
       ? { status: 'up', latencyMs: aiProbe.latencyMs, details: aiProbe.json }
@@ -91,6 +95,7 @@ export class HealthService {
         aiService,
         ollama,
         leadDesk,
+        voice: { status: voiceProbe.ok ? 'up' : 'down', latencyMs: voiceProbe.latencyMs },
       },
     };
   }

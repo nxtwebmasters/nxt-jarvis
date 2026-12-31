@@ -1,6 +1,6 @@
 # JARVIS — Personal AI Operating System
 
-A local-first, modular, multi-agent personal AI assistant built with **Stanford OpenJarvis**, **Ollama**, **Node.js/TypeScript**, **Angular 20**, **PostgreSQL + pgvector**, and **LeadDesk** integration — with zero mandatory paid AI API keys.
+A local-first, modular, multi-agent personal AI assistant built with **Ollama**, **Node.js/TypeScript**, **Angular 20**, **PostgreSQL + pgvector**, and **LeadDesk** integration — with zero mandatory paid AI API keys.
 
 ---
 
@@ -11,7 +11,7 @@ A local-first, modular, multi-agent personal AI assistant built with **Stanford 
 | Central intelligence, reasoning, orchestration | **Jarvis** |
 | Personal contextual memory (`pgvector` + hybrid search) | **Jarvis** |
 | Multi-agent workflows & tool routing | **Jarvis** |
-| Local LLM inference | **Stanford OpenJarvis + Ollama** |
+| Local LLM inference | **Ollama** (OpenJarvis SDK planned, not installed) |
 | Voice input/output (`openWakeWord`, `faster-whisper`, `Piper`) | **Jarvis Voice** |
 | Tasks, follow-ups, workspaces, calendar, productivity records | **LeadDesk** (Authoritative System of Record) |
 
@@ -32,7 +32,7 @@ nxt-jarvis/
 │   └── deployment/                  # Windows & Docker deployment guides
 ├── jarvis-frontend/                 # Angular 20 + Tailwind CSS dark-first UI (port 4300)
 ├── jarvis-backend/                  # Node.js + Express + TypeScript + Prisma API (port 4100)
-├── jarvis-ai/                       # Python FastAPI service wrapping OpenJarvis + Ollama (port 8100)
+├── jarvis-ai/                       # Python FastAPI service wrapping Ollama (port 8100)
 └── jarvis-voice/                    # Python FastAPI voice service (port 8200)
 ```
 
@@ -45,7 +45,6 @@ For a 16 GB RAM CPU-first host:
 
 ```powershell
 ollama pull qwen2.5:1.5b
-ollama pull qwen2.5:7b-instruct-q4_K_M
 ollama pull nomic-embed-text
 ```
 
@@ -67,12 +66,12 @@ docker compose up -d --build
 |---|---|
 | Jarvis Web UI | http://localhost:4300 |
 | Jarvis Backend API | http://localhost:4100/api/v1/system/health |
-| Jarvis AI (OpenJarvis + Ollama) | http://localhost:8100/health |
+| Jarvis AI (Ollama) | http://localhost:8100/health |
 | Jarvis Voice | http://localhost:8200/health |
 
 ### 4. Connect LeadDesk
 1. Sign in to your LeadDesk instance and generate an Extension Token (`ldext_...`).
-2. Open **http://localhost:4300/leaddesk**, enter your LeadDesk API URL (e.g. `http://host.docker.internal:4000/api/v1` when running Jarvis in Docker) and token, and click **Save & Verify**.
+2. Open **http://localhost:4300/leaddesk**, paste the token and click **Connect**.
 
 ---
 

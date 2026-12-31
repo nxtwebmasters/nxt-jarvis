@@ -1,24 +1,24 @@
 import { Routes } from '@angular/router';
-import { DashboardComponent } from './features/dashboard/dashboard.component';
-import { LoginComponent } from './features/auth/login.component';
-import { ModelsComponent } from './features/models/models.component';
-import { ChatComponent } from './features/chat/chat.component';
-import { MemoryComponent } from './features/memory/memory.component';
-import { LeadDeskComponent } from './features/leaddesk/leaddesk.component';
-import { PlannerComponent } from './features/planner/planner.component';
-import { VoiceComponent } from './features/voice/voice.component';
-import { AgentsComponent } from './features/agents/agents.component';
+import { signedInGuard } from './core/auth.guards';
 
 export const routes: Routes = [
-  { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
-  { path: 'dashboard', component: DashboardComponent },
-  { path: 'chat', component: ChatComponent },
-  { path: 'voice', component: VoiceComponent },
-  { path: 'planner', component: PlannerComponent },
-  { path: 'agents', component: AgentsComponent },
-  { path: 'leaddesk', component: LeadDeskComponent },
-  { path: 'memory', component: MemoryComponent },
-  { path: 'models', component: ModelsComponent },
-  { path: 'login', component: LoginComponent },
+  { path: 'login', loadComponent: () => import('./features/auth/login.component').then((m) => m.LoginComponent) },
+  {
+    path: '',
+    canActivateChild: [signedInGuard],
+    children: [
+      { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
+      { path: 'dashboard', loadComponent: () => import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent) },
+      { path: 'chat', loadComponent: () => import('./features/chat/chat.component').then((m) => m.ChatComponent) },
+      { path: 'voice', loadComponent: () => import('./features/voice/voice.component').then((m) => m.VoiceComponent) },
+      { path: 'planner', loadComponent: () => import('./features/planner/planner.component').then((m) => m.PlannerComponent) },
+      { path: 'automations', loadComponent: () => import('./features/automations/automations.component').then((m) => m.AutomationsComponent) },
+      { path: 'agents', loadComponent: () => import('./features/agents/agents.component').then((m) => m.AgentsComponent) },
+      { path: 'leaddesk', loadComponent: () => import('./features/leaddesk/leaddesk.component').then((m) => m.LeadDeskComponent) },
+      { path: 'memory', loadComponent: () => import('./features/memory/memory.component').then((m) => m.MemoryComponent) },
+      { path: 'models', loadComponent: () => import('./features/models/models.component').then((m) => m.ModelsComponent) },
+      { path: 'settings', loadComponent: () => import('./features/settings/settings.component').then((m) => m.SettingsComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'dashboard' },
 ];

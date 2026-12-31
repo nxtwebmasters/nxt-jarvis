@@ -1,6 +1,6 @@
 # JARVIS — System Architecture
 
-**Status:** Phase 0 Discovery Complete  
+**Status:** Design document. See `IMPLEMENTATION_STATUS.md` for what is built.  
 **Last Updated:** 2026-12-31  
 **Workspace Root:** `c:\Users\UTONLINE\OneDrive\Documents\Nxtwebmasters\nxt-jarvis`
 
@@ -105,13 +105,14 @@ Inspected `lead-desk/leaddesk-backend` and `lead-desk/leaddesk-frontend`:
   - `GET /api/v1/search?q=...`
   - `GET /api/v1/reports/weekly`
   - `GET /api/v1/notifications`
-- **Identified Gap:** `Reminder` exists in `schema.prisma`, but `app.ts` does not yet mount a standalone `/api/v1/reminders` router. Jarvis will initially manage reminders via LeadDesk tasks/follow-ups and Jarvis's own scheduler, and if needed in Phase 5, propose a minimal, backwards-compatible `/api/v1/reminders` or `/api/integrations/jarvis/reminders` extension in LeadDesk with regression tests.
+- **Identified Gap:** `Reminder` exists in `schema.prisma`, but `app.ts` does not yet mount a standalone `/api/v1/reminders` router. Jarvis stores personal reminders in its own scheduler, and if needed later could propose a minimal, backwards-compatible `/api/v1/reminders` or `/api/integrations/jarvis/reminders` extension in LeadDesk with regression tests.
 
 ---
 
 ## 5. OpenJarvis & Ollama Integration Architecture
 
 - **Stanford OpenJarvis (`open-jarvis/OpenJarvis`):** Python-based local-first agent framework with five primitives: `Intelligence` (`ModelRegistry`, `IntelligenceConfig`), `Engine` (`InferenceEngine` ABC for Ollama/vLLM/SGLang/llama.cpp), `Agentic Logic` (`BaseAgent`, `ToolUsingAgent`), `Tools & Memory`, and `Learning & Traces`.
+- **Current state:** the OpenJarvis SDK is not installed. `jarvis-ai` calls Ollama directly behind the same `AIProvider` interface, so the SDK can be added later.
 - **Server Boundary:** OpenJarvis provides a FastAPI server (`openjarvis.server.app` / `jarvis serve`) and Python SDK.
 - **Jarvis Integration Pattern:**
   - `jarvis-ai` runs as an independent Python FastAPI service that configures OpenJarvis with `preferred_engine = "ollama"` (`~/.openjarvis/config.toml` or programmatic config).
@@ -142,3 +143,16 @@ Inspected `lead-desk/leaddesk-backend` and `lead-desk/leaddesk-frontend`:
 - All LLM tool calls are validated server-side with Zod schemas against the Tool Registry before execution.
 - Destructive or external-side-effect actions (sending emails, modifying calendar commitments, running approved scripts, deleting records) require explicit human approval via `approval_requests`.
 - No unrestricted shell access is ever exposed to an LLM.
+
+---
+
+## 8. Request Flow in `jarvis-backend`
+
+1. `assistant/intent.ts` recognises clear commands by rules and works out dates in the user's timezone. Requests Jarvis cannot carry out get a fixed, honest answer.
+2. Other messages that mention tasks, reminders or the calendar are offered to the model with the tool list.
+3. `tools/tool-registry.service.ts` validates arguments with Zod. Calendar writes, and any write the model chose, become an `approval_requests` row instead of running.
+4. `approvals/` runs an approved action exactly once. Requests expire after 24 hours.
+5. Anything else is a streamed model reply, given relevant memories.
+
+Voice audio reaches `jarvis-voice` only through the signed-in backend (`/api/v1/assistant/voice/*` and the `/ws/wake` WebSocket).
+`scheduler/` checks for due jobs every 15 seconds; the UI polls for notifications.

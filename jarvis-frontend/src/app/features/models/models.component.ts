@@ -1,258 +1,112 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import {
-  ModelRecommendation,
-  ModelsListResponse,
-  ModelsService,
-  RecommendationsResponse,
-  RoutingConfigResponse,
-} from '../../core/services/models.service';
+import { SettingsService } from '../../core/services/settings.service';
+import { Page } from '../../shared/page';
 
 @Component({
   selector: 'app-models',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, DecimalPipe],
   template: `
-    <div class="max-w-6xl mx-auto space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div class="page">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 class="text-2xl font-semibold text-white">Local AI &amp; Model Management</h1>
-          <p class="text-sm text-slate-400 mt-1">
-            Stanford OpenJarvis + Ollama runtime &bull; Zero mandatory paid APIs
-          </p>
+          <h1 class="page-title">AI models</h1>
+          <p class="page-note">Models run on this computer through Ollama. Choose the one for chat in Settings.</p>
         </div>
-        <div class="flex gap-2">
-          <button
-            (click)="runTest()"
-            [disabled]="testing()"
-            class="px-4 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-sm font-medium transition disabled:opacity-50"
-          >
-            {{ testing() ? 'Testing...' : 'Test Inference' }}
-          </button>
-          <button
-            (click)="loadAll()"
-            class="px-4 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-sm font-medium transition"
-          >
-            Refresh
-          </button>
-        </div>
+        <button class="btn" [disabled]="busy()" (click)="test()">Test the chat model</button>
       </div>
+      @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
+      @if (notice()) { <div class="notice">{{ notice() }}</div> }
+      @if (working()) { <div class="card animate-pulse text-sm text-slate-300" role="status">{{ working() }}</div> }
 
-      @if (message()) {
-        <div class="p-4 rounded-xl bg-sky-950/40 border border-sky-500/30 text-sky-200 text-sm">
-          {{ message() }}
+      <section class="card space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="card-title">Installed</h2>
+          @if (health(); as h) {
+            <span [class]="h.ollamaStatus === 'up' ? 'badge badge-ok' : 'badge badge-warn'">Ollama {{ h.ollamaStatus === 'up' ? 'is running' : 'is not running' }}</span>
+          }
         </div>
-      }
+        @for (m of models(); track m.name) {
+          <div class="row">
+            <span class="min-w-0 flex-1 truncate">{{ m.name }}</span>
+            @if (m.size) { <span class="text-xs text-slate-400">{{ m.size / 1e9 | number: '1.1-1' }} GB</span> }
+            <button class="btn btn-small" [disabled]="busy()" (click)="remove(m.name)">Delete</button>
+          </div>
+        } @empty {
+          <p class="empty">No models found. Start Ollama, then install one below.</p>
+        }
+        <form class="flex gap-2" (ngSubmit)="pull(name)">
+          <input class="input" name="name" aria-label="Model name" placeholder="Model name, for example qwen2.5:3b" [(ngModel)]="name" />
+          <button class="btn" [disabled]="busy() || !name.trim()">Install</button>
+        </form>
+      </section>
 
-      @if (error()) {
-        <div class="p-4 rounded-xl bg-rose-950/40 border border-rose-500/30 text-rose-200 text-sm">
-          {{ error() }}
-        </div>
-      }
-
-      <!-- Installed Models & Pull -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-white">Installed Ollama Models</h2>
-            @if (modelsData()?.health; as h) {
-              <span
-                class="text-xs px-2.5 py-0.5 rounded-full border"
-                [class]="h.ollamaStatus === 'up' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/10 text-rose-300 border-rose-500/30'"
-              >
-                Ollama: {{ h.ollamaStatus | uppercase }}
-              </span>
+      <section class="card space-y-3">
+        <h2 class="card-title">Suggested for this computer</h2>
+        @for (r of recommendations(); track r.name) {
+          <div class="row flex-wrap">
+            <span class="min-w-48 flex-1"><span class="font-medium text-white">{{ r.name }}</span><br /><span class="text-xs text-slate-400">{{ r.reason }}</span></span>
+            @if (r.installed) {
+              <span class="badge badge-ok">Installed</span>
+            } @else {
+              <button class="btn btn-small" [disabled]="busy()" (click)="pull(r.name)">Install</button>
             }
           </div>
-
-          @if (modelsData()?.models?.length) {
-            <div class="space-y-2">
-              @for (m of modelsData()!.models; track m.name) {
-                <div class="flex items-center justify-between p-3 rounded-lg bg-jarvis-bg border border-jarvis-border">
-                  <div>
-                    <div class="text-sm font-medium text-white">{{ m.name }}</div>
-                    <div class="text-xs text-slate-400">
-                      {{ m.size ? (m.size / 1073741824 | number:'1.2-2') + ' GB' : 'Local model' }}
-                    </div>
-                  </div>
-                  <button
-                    (click)="deleteModel(m.name)"
-                    class="text-xs px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30"
-                  >
-                    Delete
-                  </button>
-                </div>
-              }
-            </div>
-          } @else {
-            <div class="text-sm text-slate-400">
-              No local models detected. Ensure Ollama is running and pull a recommended model below.
-            </div>
-          }
-
-          <div class="pt-3 border-t border-jarvis-border flex gap-2">
-            <input
-              [(ngModel)]="customPullName"
-              placeholder="e.g. qwen2.5:1.5b"
-              class="flex-1 px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white focus:outline-none focus:border-sky-400"
-            />
-            <button
-              (click)="pullModel(customPullName)"
-              [disabled]="!customPullName.trim() || pulling()"
-              class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm disabled:opacity-50"
-            >
-              {{ pulling() ? 'Pulling...' : 'Pull' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- Model Routing Profiles -->
-        <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-4">
-          <h2 class="text-sm font-semibold text-white">Model Routing Profiles</h2>
-          @if (routing(); as r) {
-            <div class="space-y-2 text-sm">
-              @for (entry of objectEntries(r.operations); track entry[0]) {
-                <div class="flex items-center justify-between p-2.5 rounded-lg bg-jarvis-bg border border-jarvis-border">
-                  <span class="text-slate-300">{{ entry[0] }}</span>
-                  <div class="text-right">
-                    <span class="text-xs px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 mr-2">{{ entry[1] }}</span>
-                    <span class="text-xs text-slate-400">{{ r.profiles[entry[1]] }}</span>
-                  </div>
-                </div>
-              }
-            </div>
-          }
-        </div>
-      </div>
-
-      <!-- Hardware Recommendations -->
-      <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <h2 class="text-sm font-semibold text-white">Hardware-Evaluated Model Recommendations</h2>
-          @if (recommendations()?.hardware; as hw) {
-            <span class="text-xs text-slate-400">
-              {{ hw.platform }} &bull; {{ hw.cpu_count }} CPUs &bull; {{ hw.total_ram_gb }} GB RAM
-            </span>
-          }
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          @for (rec of recommendations()?.recommendations ?? []; track rec.name) {
-            <div class="p-4 rounded-lg bg-jarvis-bg border border-jarvis-border flex flex-col justify-between gap-3">
-              <div>
-                <div class="flex items-center justify-between">
-                  <span class="font-medium text-white text-sm">{{ rec.name }}</span>
-                  <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">{{ rec.profile }}</span>
-                </div>
-                <p class="text-xs text-slate-400 mt-1">{{ rec.reason }}</p>
-                <div class="text-xs text-slate-500 mt-2">
-                  {{ rec.params }} &bull; {{ rec.quantization }} &bull; Min {{ rec.min_ram_gb }} GB RAM &bull; Tools: {{ rec.tool_calling ? 'Yes' : 'No' }}
-                </div>
-              </div>
-              <div class="flex items-center justify-between pt-2 border-t border-jarvis-border/60">
-                <span class="text-xs" [class]="rec.suitable ? 'text-emerald-400' : 'text-amber-400'">
-                  {{ rec.suitable ? 'Compatible with host' : 'May exceed host RAM' }}
-                </span>
-                @if (rec.installed) {
-                  <span class="text-xs text-emerald-300 font-medium">Installed</span>
-                } @else {
-                  <button
-                    (click)="pullModel(rec.name)"
-                    [disabled]="pulling()"
-                    class="text-xs px-3 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30"
-                  >
-                    Install
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-      </div>
+        }
+      </section>
     </div>
   `,
 })
-export class ModelsComponent implements OnInit {
-  private readonly modelsService = inject(ModelsService);
-
-  readonly modelsData = signal<ModelsListResponse['data'] | null>(null);
-  readonly recommendations = signal<RecommendationsResponse['data'] | null>(null);
-  readonly routing = signal<RoutingConfigResponse['data'] | null>(null);
-  readonly pulling = signal(false);
-  readonly testing = signal(false);
-  readonly message = signal<string | null>(null);
-  readonly error = signal<string | null>(null);
-  customPullName = '';
+export class ModelsComponent extends Page implements OnInit {
+  private readonly settings = inject(SettingsService);
+  readonly health = signal<any>(null);
+  readonly models = signal<any[]>([]);
+  readonly recommendations = signal<any[]>([]);
+  readonly working = signal<string | null>(null);
+  name = '';
 
   ngOnInit(): void {
-    this.loadAll();
+    void this.run(() => this.load());
   }
 
-  loadAll(): void {
-    this.error.set(null);
-    this.modelsService.listModels().subscribe({
-      next: (res) => this.modelsData.set(res.data),
-      error: (err) => this.error.set(err?.error?.error?.message || 'Failed to load models.'),
-    });
-    this.modelsService.getRecommendations().subscribe({
-      next: (res) => this.recommendations.set(res.data),
-      error: () => {},
-    });
-    this.modelsService.getRouting().subscribe({
-      next: (res) => this.routing.set(res.data),
-      error: () => {},
-    });
+  private async load(): Promise<void> {
+    const [list, advice] = await Promise.all([this.api.get('/models'), this.api.get('/models/recommendations')]);
+    this.health.set(list.health);
+    this.models.set(list.models);
+    this.recommendations.set(advice.recommendations.filter((r: any) => r.suitable));
   }
 
-  pullModel(name: string): void {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    this.pulling.set(true);
-    this.message.set(`Pulling ${trimmed} from Ollama...`);
-    this.error.set(null);
-    this.modelsService.pullModel(trimmed).subscribe({
-      next: () => {
-        this.pulling.set(false);
-        this.message.set(`Model ${trimmed} pulled successfully.`);
-        this.customPullName = '';
-        this.loadAll();
-      },
-      error: (err) => {
-        this.pulling.set(false);
-        this.error.set(err?.error?.error?.message || `Failed to pull ${trimmed}.`);
-      },
-    });
+  async pull(input: string): Promise<void> {
+    const name = input.trim();
+    if (!name || !confirm(`Download ${name}? Models are usually 1 to 5 GB.`)) return;
+    this.working.set(`Downloading ${name}. This can take several minutes; keep this page open.`);
+    const ok = await this.run(async () => {
+      await this.api.post('/models/pull', { name, confirmed: true });
+      await this.load();
+    }, `${name} is installed.`);
+    this.working.set(null);
+    if (ok) this.name = '';
   }
 
-  deleteModel(name: string): void {
-    this.modelsService.deleteModel(name).subscribe({
-      next: () => {
-        this.message.set(`Deleted model ${name}.`);
-        this.loadAll();
-      },
-      error: (err) => this.error.set(err?.error?.error?.message || `Failed to delete ${name}.`),
-    });
+  async remove(name: string): Promise<void> {
+    const inUse = name === this.settings.current()?.defaultModel || name.startsWith('nomic-embed-text');
+    if (!confirm(`Delete ${name}?${inUse ? ' Jarvis is using it, and some features will stop working.' : ''} You can download it again later.`)) return;
+    await this.run(async () => {
+      await this.api.delete(`/models/${encodeURIComponent(name)}`);
+      await this.load();
+    }, `${name} was deleted.`);
   }
 
-  runTest(): void {
-    this.testing.set(true);
-    this.error.set(null);
-    this.modelsService.testInference().subscribe({
-      next: (res) => {
-        this.testing.set(false);
-        this.message.set(
-          `Inference OK (${res.data.model}, ${res.data.latencyMs ?? '?'} ms): ${res.data.content}`
-        );
-      },
-      error: (err) => {
-        this.testing.set(false);
-        this.error.set(err?.error?.error?.message || 'Local inference test failed.');
-      },
+  async test(): Promise<void> {
+    this.working.set('Asking the model to reply…');
+    let result: any;
+    const ok = await this.run(async () => {
+      const model = this.settings.current()?.defaultModel;
+      result = await this.api.post('/models/test', this.models().some((m) => m.name === model) ? { model } : {});
     });
-  }
-
-  objectEntries(obj: Record<string, string>): Array<[string, string]> {
-    return Object.entries(obj);
+    this.working.set(null);
+    if (ok) this.notice.set(`${result.model} replied in ${(result.latencyMs / 1000).toFixed(1)} seconds.`);
   }
 }

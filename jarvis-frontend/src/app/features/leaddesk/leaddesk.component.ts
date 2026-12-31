@@ -1,206 +1,159 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LeadDeskUiService } from '../../core/services/leaddesk.service';
+import { SettingsService } from '../../core/services/settings.service';
+import { Page } from '../../shared/page';
+
+const CLOSED = ['COMPLETED', 'CANCELLED', 'ARCHIVED'];
 
 @Component({
   selector: 'app-leaddesk',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule],
   template: `
-    <div class="max-w-6xl mx-auto space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div class="page">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 class="text-2xl font-semibold text-white">LeadDesk Integration</h1>
-          <p class="text-sm text-slate-400 mt-1">
-            Authoritative system of record &bull; Live API pass-through (zero local task duplication)
-          </p>
+          <h1 class="page-title">LeadDesk</h1>
+          <p class="page-note">Your tasks live in LeadDesk. Jarvis reads and changes them there and keeps no copy.</p>
         </div>
-        <button
-          (click)="refresh()"
-          class="px-4 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-sm"
-        >
-          Refresh LeadDesk
-        </button>
+        <button class="btn" [disabled]="busy()" (click)="refresh()">Refresh</button>
       </div>
+      @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
+      @if (notice()) { <div class="notice">{{ notice() }}</div> }
 
-      <!-- Connection Configuration -->
-      <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-4">
+      <section class="card space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold text-white">LeadDesk Service Connection</h2>
+          <h2 class="card-title">Connection</h2>
           @if (status(); as s) {
-            <span
-              class="text-xs px-2.5 py-0.5 rounded-full border"
-              [class]="s.authenticated ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/10 text-amber-300 border-amber-500/30'"
-            >
-              {{ s.authenticated ? 'Connected & Authenticated' : s.reachable ? 'Reachable (Token Needed)' : 'Offline' }}
+            <span class="badge" [class]="s.authenticated ? 'badge badge-ok' : 'badge badge-warn'">
+              {{ s.authenticated ? 'Connected' : s.reachable ? 'Access token needed' : 'LeadDesk is not running' }}
             </span>
           }
         </div>
+        @if (status()?.authenticated && !editing()) {
+          <button class="btn btn-small" (click)="editing.set(true)">Change connection</button>
+        } @else if (status()) {
+          <form class="space-y-3" (ngSubmit)="connect()">
+            <label class="block"><span class="label">Extension token from LeadDesk (starts with ldext_)</span>
+              <input class="input" type="password" name="token" autocomplete="off" [(ngModel)]="token" /></label>
+            <details class="text-sm text-slate-300">
+              <summary class="cursor-pointer text-xs text-slate-400">Advanced</summary>
+              <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                <label><span class="label">API address (leave empty for the default)</span>
+                  <input class="input" name="url" placeholder="http://host.docker.internal:4000/api/v1" [(ngModel)]="apiUrl" /></label>
+                <label><span class="label">Organisation ID (optional)</span><input class="input" name="org" [(ngModel)]="orgId" /></label>
+              </div>
+            </details>
+            <button class="btn btn-primary" [disabled]="busy() || token.trim().length < 8">Connect</button>
+          </form>
+        }
+      </section>
 
-        <form (ngSubmit)="saveConfig()" class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <input
-            [(ngModel)]="apiUrl"
-            name="apiUrl"
-            placeholder="http://localhost:4000/api/v1"
-            class="px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-          />
-          <input
-            [(ngModel)]="extensionToken"
-            name="extensionToken"
-            type="password"
-            placeholder="LeadDesk Extension Token (ldext_...)"
-            required
-            class="px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-          />
-          <input
-            [(ngModel)]="orgId"
-            name="orgId"
-            placeholder="Organization UUID (optional)"
-            class="px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-          />
-          <button
-            type="submit"
-            class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm"
-          >
-            Save &amp; Verify
-          </button>
-        </form>
-      </div>
-
-      @if (error()) {
-        <div class="p-3 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-200 text-xs">
-          {{ error() }}
-        </div>
+      @if (status()?.authenticated) {
+        <section class="card space-y-3">
+          <h2 class="card-title">Open tasks ({{ open().length }})</h2>
+          <form class="flex flex-wrap items-end gap-3" (ngSubmit)="add()">
+            <label class="min-w-48 flex-1"><span class="label">New task</span><input class="input" name="title" [(ngModel)]="title" /></label>
+            <label><span class="label">Priority</span>
+              <select class="input" name="priority" [(ngModel)]="priority">
+                <option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="URGENT">Urgent</option>
+              </select></label>
+            <label><span class="label">Due (optional)</span><input type="date" class="input" name="due" [(ngModel)]="due" /></label>
+            <button class="btn btn-primary" [disabled]="busy() || !title.trim()">Add</button>
+          </form>
+          @for (t of open(); track t.id) {
+            <div class="row flex-wrap">
+              <span class="min-w-40 flex-1 break-words">{{ t.title }}</span>
+              @if (t.dueAt) { <span class="badge" [class]="isOverdue(t) ? 'badge badge-warn' : 'badge'">{{ isOverdue(t) ? 'Overdue: ' : '' }}{{ settings.dateTime(t.dueAt) }}</span> }
+              <span class="badge">{{ t.priority }}</span>
+              <button class="btn btn-small" [disabled]="busy()" [attr.aria-label]="'Mark done: ' + t.title" (click)="complete(t)">Done</button>
+            </div>
+          } @empty {
+            <p class="empty">No open tasks.</p>
+          }
+        </section>
+        <section class="card space-y-3">
+          <h2 class="card-title">Follow-ups</h2>
+          @for (f of followUps(); track f.id) {
+            <div class="row flex-wrap"><span class="min-w-40 flex-1 break-words">{{ f.contactName }}: {{ f.subject }}</span><span class="badge">{{ settings.dateTime(f.nextFollowUpAt) }}</span></div>
+          } @empty {
+            <p class="empty">No open follow-ups.</p>
+          }
+        </section>
       }
-
-      <!-- Quick Create Task in LeadDesk -->
-      <form (ngSubmit)="createTask()" class="p-4 rounded-xl bg-jarvis-card border border-jarvis-border flex flex-col sm:flex-row gap-3">
-        <input
-          [(ngModel)]="newTaskTitle"
-          name="newTaskTitle"
-          placeholder="Create a real task directly in LeadDesk..."
-          required
-          class="flex-1 px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-        />
-        <select
-          [(ngModel)]="newTaskPriority"
-          name="newTaskPriority"
-          class="px-3 py-2 rounded-lg bg-jarvis-bg border border-jarvis-border text-sm text-white"
-        >
-          <option value="LOW">LOW</option>
-          <option value="MEDIUM">MEDIUM</option>
-          <option value="HIGH">HIGH</option>
-          <option value="URGENT">URGENT</option>
-        </select>
-        <button
-          type="submit"
-          class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm"
-        >
-          Add to LeadDesk
-        </button>
-      </form>
-
-      <!-- Live Tasks & FollowUps -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-3">
-          <h2 class="text-sm font-semibold text-white">Tasks ({{ tasks().length }})</h2>
-          <div class="space-y-2 max-h-96 overflow-y-auto">
-            @for (t of tasks(); track t.id) {
-              <div class="p-3 rounded-lg bg-jarvis-bg border border-jarvis-border flex items-center justify-between gap-2">
-                <div>
-                  <div class="text-sm text-white font-medium">{{ t.title }}</div>
-                  <div class="text-xs text-slate-400">{{ t.status }} &bull; {{ t.priority }}</div>
-                </div>
-                @if (t.dueAt) {
-                  <span class="text-xs text-slate-500">{{ t.dueAt | date:'shortDate' }}</span>
-                }
-              </div>
-            } @empty {
-              <div class="text-xs text-slate-400">No tasks loaded.</div>
-            }
-          </div>
-        </div>
-
-        <div class="p-5 rounded-xl bg-jarvis-card border border-jarvis-border space-y-3">
-          <h2 class="text-sm font-semibold text-white">Follow-Ups ({{ followUps().length }})</h2>
-          <div class="space-y-2 max-h-96 overflow-y-auto">
-            @for (f of followUps(); track f.id) {
-              <div class="p-3 rounded-lg bg-jarvis-bg border border-jarvis-border">
-                <div class="text-sm text-white font-medium">{{ f.subject }}</div>
-                <div class="text-xs text-slate-400">{{ f.contactName }} &bull; {{ f.status }}</div>
-              </div>
-            } @empty {
-              <div class="text-xs text-slate-400">No follow-ups loaded.</div>
-            }
-          </div>
-        </div>
-      </div>
     </div>
   `,
 })
-export class LeadDeskComponent implements OnInit {
-  private readonly ld = inject(LeadDeskUiService);
-
+export class LeadDeskComponent extends Page implements OnInit {
+  readonly settings = inject(SettingsService);
   readonly status = signal<any>(null);
+  readonly editing = signal(false);
   readonly tasks = signal<any[]>([]);
   readonly followUps = signal<any[]>([]);
-  readonly error = signal<string | null>(null);
+  readonly open = computed(() => this.tasks().filter((t) => !CLOSED.includes(t.status)));
 
-  apiUrl = 'http://localhost:4000/api/v1';
-  extensionToken = '';
+  token = '';
+  apiUrl = '';
   orgId = '';
-  newTaskTitle = '';
-  newTaskPriority = 'HIGH';
+  title = '';
+  priority = 'MEDIUM';
+  due = '';
 
   ngOnInit(): void {
-    this.refresh();
+    void this.refresh();
   }
 
-  refresh(): void {
-    this.error.set(null);
-    this.ld.getStatus().subscribe({
-      next: (res) => {
-        this.status.set(res.data);
-        if (res.data?.authenticated) {
-          this.loadData();
-        }
-      },
-      error: (err) => this.error.set(err?.error?.error?.message || 'Sign in to check LeadDesk status.'),
+  async refresh(): Promise<void> {
+    await this.run(async () => {
+      this.status.set(await this.api.get('/integrations/leaddesk/status'));
+      if (this.status().authenticated) await this.load();
     });
   }
 
-  loadData(): void {
-    this.ld.listTasks().subscribe({ next: (res) => this.tasks.set(res.data.tasks || []), error: () => {} });
-    this.ld.listFollowUps().subscribe({ next: (res) => this.followUps.set(res.data.followUps || []), error: () => {} });
+  private async load(): Promise<void> {
+    const [{ tasks }, { followUps }] = await Promise.all([
+      this.api.get('/integrations/leaddesk/tasks'),
+      this.api.get('/integrations/leaddesk/followups'),
+    ]);
+    this.tasks.set(tasks);
+    this.followUps.set(followUps.filter((f: any) => !CLOSED.includes(f.status)));
   }
 
-  saveConfig(): void {
-    this.error.set(null);
-    this.ld
-      .saveConfig({
-        apiUrl: this.apiUrl || undefined,
-        extensionToken: this.extensionToken,
-        orgId: this.orgId || undefined,
-      })
-      .subscribe({
-        next: (res) => {
-          this.status.set(res.data);
-          this.extensionToken = '';
-          if (res.data?.authenticated) this.loadData();
-        },
-        error: (err) => this.error.set(err?.error?.error?.message || 'Failed to save LeadDesk config.'),
+  async connect(): Promise<void> {
+    await this.run(async () => {
+      const status = await this.api.put('/integrations/leaddesk/config', {
+        extensionToken: this.token.trim(),
+        ...(this.apiUrl.trim() ? { apiUrl: this.apiUrl.trim() } : {}),
+        ...(this.orgId.trim() ? { orgId: this.orgId.trim() } : {}),
       });
+      this.status.set(status);
+      if (!status.authenticated) throw new Error(`LeadDesk did not accept that: ${status.error ?? 'check the token and address.'}`);
+      this.token = '';
+      this.editing.set(false);
+      await this.load();
+    }, 'Connected to LeadDesk.');
   }
 
-  createTask(): void {
-    if (!this.newTaskTitle.trim()) return;
-    this.ld.createTask({ title: this.newTaskTitle.trim(), priority: this.newTaskPriority }).subscribe({
-      next: () => {
-        this.newTaskTitle = '';
-        this.loadData();
-      },
-      error: (err) => this.error.set(err?.error?.error?.message || 'Failed to create task in LeadDesk.'),
-    });
+  async add(): Promise<void> {
+    const ok = await this.run(async () => {
+      await this.api.post('/integrations/leaddesk/tasks', {
+        title: this.title.trim(),
+        priority: this.priority,
+        ...(this.due ? { dueAt: this.settings.instant(this.due, this.settings.current()?.workdayEnd ?? '18:00') } : {}),
+      });
+      await this.load();
+    }, 'Task created in LeadDesk.');
+    if (ok) this.title = this.due = '';
+  }
+
+  async complete(task: any): Promise<void> {
+    await this.run(async () => {
+      await this.api.patch(`/integrations/leaddesk/tasks/${task.id}`, { status: 'COMPLETED' });
+      await this.load();
+    }, `Completed "${task.title}".`);
+  }
+
+  isOverdue(task: any): boolean {
+    return new Date(task.dueAt) < new Date();
   }
 }

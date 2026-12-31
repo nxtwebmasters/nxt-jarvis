@@ -1,26 +1,12 @@
-import { Router, Request, Response, NextFunction } from 'express';
+import { Router } from 'express';
 import { authenticateJwt } from '../../common/middleware/auth.middleware';
+import { route } from '../../common/async-route';
 import { NotificationsService } from './notifications.service';
-import { sendSuccess } from '../../common/response';
 
 export const notificationsRouter = Router();
 
 notificationsRouter.use(authenticateJwt);
-
-notificationsRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const notifications = await NotificationsService.list(req.user!.userId);
-    return sendSuccess(res, { notifications });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-notificationsRouter.patch('/:id/read', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const result = await NotificationsService.markRead(req.user!.userId, req.params.id);
-    return sendSuccess(res, result);
-  } catch (err) {
-    return next(err);
-  }
-});
+notificationsRouter.get('/', route((req) => NotificationsService.list(req.user!.userId)));
+notificationsRouter.post('/read-all', route((req) => NotificationsService.markRead(req.user!.userId)));
+notificationsRouter.patch('/:id/read', route((req) => NotificationsService.markRead(req.user!.userId, req.params.id)));
+notificationsRouter.delete('/read', route((req) => NotificationsService.clear(req.user!.userId)));

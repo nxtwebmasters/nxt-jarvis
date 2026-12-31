@@ -31,15 +31,6 @@ agentsRouter.get('/executions', async (req: Request, res: Response, next: NextFu
   }
 });
 
-agentsRouter.get('/approvals', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const approvals = await OrchestratorService.listApprovals(req.user!.userId);
-    return sendSuccess(res, { approvals });
-  } catch (err) {
-    return next(err);
-  }
-});
-
 agentsRouter.post('/execute', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = executeSchema.safeParse(req.body);

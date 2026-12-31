@@ -27,6 +27,7 @@ class GenerateRequest(BaseModel):
     num_ctx: int | None = None
     tools: list[dict[str, Any]] | None = None
     keep_alive: str = "5m"
+    think: bool = False
 
 
 class PullModelRequest(BaseModel):
@@ -103,6 +104,7 @@ async def generate(req: GenerateRequest):
             num_ctx=req.num_ctx,
             tools=req.tools,
             keep_alive=req.keep_alive,
+            think=req.think,
         ),
         media_type="application/x-ndjson",
     )

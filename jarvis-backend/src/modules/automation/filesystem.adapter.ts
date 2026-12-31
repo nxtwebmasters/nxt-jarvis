@@ -8,7 +8,7 @@ const BLOCKED_FILES = /(\.env|\.pem|\.key|id_rsa|credentials)/i;
 export class SafeFilesystemAdapter {
   static resolveSafePath(relativePath: string): string {
     const resolved = path.resolve(ALLOWED_ROOT, relativePath);
-    if (!resolved.startsWith(ALLOWED_ROOT)) {
+    if (resolved !== ALLOWED_ROOT && !resolved.startsWith(ALLOWED_ROOT + path.sep)) {
       throw new AppError('FORBIDDEN_PATH', 'Path traversal outside allowed workspace is blocked.', 403);
     }
     if (BLOCKED_FILES.test(path.basename(resolved))) {

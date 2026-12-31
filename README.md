@@ -98,6 +98,7 @@ pytest
 ## Documentation
 - [System Architecture](ARCHITECTURE.md)
 - [Implementation Status](IMPLEMENTATION_STATUS.md)
+- [Complete Setup and User Guide](docs/JARVIS_GUIDE.md)
 - [Windows Setup Guide](docs/deployment/windows.md)
 - [Docker & Backup Guide](docs/deployment/docker.md)
 - [Architecture Decision Records](docs/decisions/)

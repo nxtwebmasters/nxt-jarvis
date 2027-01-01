@@ -31,3 +31,6 @@ Thumbs.db
 *.onnx
 pgdata/
 redisdata/
+
+# Personal data exports
+jarvis-export*.json

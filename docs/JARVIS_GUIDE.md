@@ -1,5 +1,7 @@
 # Jarvis: Complete Setup and User Guide
 
+> **Jarvis is moving into Nxt Work Suite.** New abilities are added only there. Your data can be moved with `scripts/export-for-nxt-suite.ps1`, and this app can be backed up and stopped with `scripts/retire-jarvis.ps1 -Stop`. The steps are in `ASSISTANT_GUIDE.md` in the `leaddesk-skeleton-project` repository.
+
 For anyone installing and using Jarvis on a Windows 11 PC. No programming knowledge is needed beyond pasting
 commands into PowerShell.
 

@@ -1,5 +1,7 @@
 # JARVIS — Personal AI Operating System
 
+> **Jarvis is moving into Nxt Work Suite.** New abilities are added only there. Your data can be moved with `scripts/export-for-nxt-suite.ps1`, and this app can be backed up and stopped with `scripts/retire-jarvis.ps1 -Stop`. The steps are in `ASSISTANT_GUIDE.md` in the `leaddesk-skeleton-project` repository.
+
 A local-first, modular, multi-agent personal AI assistant built with **Ollama**, **Node.js/TypeScript**, **Angular 20**, **PostgreSQL + pgvector**, and **LeadDesk** integration — with zero mandatory paid AI API keys. Claude, OpenAI, Gemini and other services can be connected as an option.
 
 ---
